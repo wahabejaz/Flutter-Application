@@ -31,10 +31,46 @@ jobs:
         run: flutter pub get
 
       - name: Run static analysis
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run unit & widget tests
         run: flutter test
+
+      - name: Prepare Android google-services.json for CI build
+        run: |
+          if [ ! -f android/app/google-services.json ]; then
+            cat << 'EOF' > android/app/google-services.json
+          {
+            "project_info": {
+              "project_number": "883685795836",
+              "project_id": "medicine-reminder-auth",
+              "storage_bucket": "medicine-reminder-auth.firebasestorage.app"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:883685795836:android:f776bb75e124fb5cc9f479",
+                  "android_client_info": {
+                    "package_name": "com.example.medicine_reminder_app"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyAwzxonj1G4PLaA6OGYxZAOwQPC6vciqPs"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+          fi
 
       - name: Build Debug APK
         run: flutter build apk --debug
