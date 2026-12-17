@@ -10,6 +10,8 @@ on:
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -89,3 +91,13 @@ jobs:
           name: medicine-reminder-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 14
+
+      - name: Publish Latest Release with APK
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1-build-${{ github.run_number }}
+          name: Medicine Reminder v1.1 (Build ${{ github.run_number }})
+          body: Automated debug APK build from `main` (commit `${{ github.sha }}`).
+          files: build/app/outputs/flutter-apk/app-debug.apk
+          make_latest: true
