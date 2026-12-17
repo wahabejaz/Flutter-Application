@@ -48,7 +48,12 @@ class AiChatResponse {
 class AIService {
   static const String _openRouterUrl = 'https://openrouter.ai/api/v1/chat/completions';
   static const String _openRouterChatModel = 'deepseek/deepseek-chat';
-  static const String _openRouterVisionModel = 'google/gemini-2.0-flash-001';
+  static const List<String> _openRouterVisionModels = [
+    'nvidia/nemotron-3.5-super-vl:free',
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'openrouter/free',
+  ];
   static const String _geminiVisionModel = 'gemini-2.5-flash';
 
   final String? _openRouterOverride;
@@ -369,23 +374,37 @@ Rules:
   ) async {
     final base64Image = base64Encode(imageBytes);
     final dataUri = 'data:$mimeType;base64,$base64Image';
+    final messages = [
+      {
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': _prescriptionPrompt},
+          {
+            'type': 'image_url',
+            'image_url': {'url': dataUri},
+          },
+        ],
+      },
+    ];
 
-    return _postOpenRouterChat(
-      model: _openRouterVisionModel,
-      messages: [
-        {
-          'role': 'user',
-          'content': [
-            {'type': 'text', 'text': _prescriptionPrompt},
-            {
-              'type': 'image_url',
-              'image_url': {'url': dataUri},
-            },
-          ],
-        },
-      ],
-      maxTokens: 1200,
-    );
+    Object? lastError;
+    for (final model in _openRouterVisionModels) {
+      try {
+        final result = await _postOpenRouterChat(
+          model: model,
+          messages: messages,
+          maxTokens: 1200,
+        );
+        if (result.isNotEmpty) return result;
+      } catch (e) {
+        lastError = e;
+        developer.log(
+          'OpenRouter vision model $model failed: $e',
+          name: 'AIService',
+        );
+      }
+    }
+    throw Exception('All OpenRouter vision models failed: $lastError');
   }
 
   /// Parses raw model output (stripping markdown fences if present) into [PrescriptionScanResult].
