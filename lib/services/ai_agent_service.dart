@@ -279,6 +279,7 @@ class AiAgentService {
       }
     } else {
       // Direct DB update fallback (used in unit tests without NotificationService)
+      final selectedTarget = target;
       final db = await _getDatabase();
       final now = DateTime.now().toIso8601String();
       await db.transaction((txn) async {
@@ -286,11 +287,11 @@ class AiAgentService {
           'schedules',
           {'status': 'taken', 'takenAt': now},
           where: 'id = ?',
-          whereArgs: [target!.scheduleId],
+          whereArgs: [selectedTarget.scheduleId],
         );
         await txn.rawUpdate(
           'UPDATE medicines SET stockCount = MAX(0, stockCount - 1), updatedAt = ? WHERE id = ?',
-          [now, target.medicineId],
+          [now, selectedTarget.medicineId],
         );
       });
     }
