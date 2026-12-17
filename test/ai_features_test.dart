@@ -8,8 +8,10 @@ import 'package:http/testing.dart';
 import 'package:medicine_reminder_app/models/medicine_model.dart';
 import 'package:medicine_reminder_app/models/schedule_model.dart';
 import 'package:medicine_reminder_app/services/ai_agent_service.dart';
+import 'package:medicine_reminder_app/services/ai_config_service.dart';
 import 'package:medicine_reminder_app/services/ai_service.dart';
 import 'package:medicine_reminder_app/services/db/sqlite_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -249,6 +251,36 @@ void main() {
       expect(res.usedFallback, isTrue);
       expect(res.reply, contains('on schedule'));
       expect(res.reply, contains('Metformin'));
+    });
+  });
+
+  group('AiConfigService persistent API keys', () {
+    test('persists custom keys across initialize and clears back to default', () async {
+      SharedPreferences.setMockInitialValues({});
+      final config = AiConfigService();
+      config.resetCacheForTest();
+      await config.initialize();
+
+      expect(config.hasCustomOpenRouterKey, isFalse);
+      expect(config.hasCustomGeminiKey, isFalse);
+
+      await config.saveKeys(
+        openRouterKey: '  sk-or-custom-123  ',
+        geminiKey: 'AIza-custom-456',
+      );
+      expect(config.openRouterApiKey, 'sk-or-custom-123');
+      expect(config.geminiApiKey, 'AIza-custom-456');
+
+      // Simulate fresh app restart reading from SharedPreferences
+      config.resetCacheForTest();
+      await config.initialize();
+      expect(config.openRouterApiKey, 'sk-or-custom-123');
+      expect(config.geminiApiKey, 'AIza-custom-456');
+
+      // Clearing restores null/built-in fallback
+      await config.saveKeys(openRouterKey: '', geminiKey: '');
+      expect(config.hasCustomOpenRouterKey, isFalse);
+      expect(config.hasCustomGeminiKey, isFalse);
     });
   });
 }

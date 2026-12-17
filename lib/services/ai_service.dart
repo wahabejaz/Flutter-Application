@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:typed_data';
 
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/scanned_prescription_model.dart';
 import 'ai_agent_service.dart';
+import 'ai_config_service.dart';
 
 /// Represents a structured action requested by the AI Assistant agent.
 class AiAgentAction {
@@ -51,29 +51,39 @@ class AIService {
   static const String _openRouterVisionModel = 'google/gemini-2.0-flash-001';
   static const String _geminiVisionModel = 'gemini-2.5-flash';
 
-  final String? _openRouterKey;
-  final String? _geminiKey;
+  final String? _openRouterOverride;
+  final String? _geminiOverride;
+  final AiConfigService _configService;
   final http.Client _client;
 
   AIService({
     String? openRouterApiKey,
     String? geminiApiKey,
+    AiConfigService? configService,
     http.Client? client,
-  })  : _openRouterKey = openRouterApiKey ??
-            (dotenv.isInitialized ? dotenv.env['OPENROUTER_API_KEY'] : null),
-        _geminiKey = geminiApiKey ??
-            (dotenv.isInitialized ? dotenv.env['GEMINI_API_KEY'] : null),
+  })  : _openRouterOverride = openRouterApiKey,
+        _geminiOverride = geminiApiKey,
+        _configService = configService ?? AiConfigService(),
         _client = client ?? http.Client();
 
-  bool get _hasOpenRouterKey =>
-      _openRouterKey != null &&
-      _openRouterKey.isNotEmpty &&
-      _openRouterKey != 'YOUR_OPENROUTER_API_KEY_HERE';
+  String? get _openRouterKey =>
+      _openRouterOverride ?? _configService.openRouterApiKey;
 
-  bool get _hasGeminiKey =>
-      _geminiKey != null &&
-      _geminiKey.isNotEmpty &&
-      _geminiKey != 'YOUR_GEMINI_API_KEY_HERE';
+  String? get _geminiKey => _geminiOverride ?? _configService.geminiApiKey;
+
+  bool get _hasOpenRouterKey {
+    final key = _openRouterKey;
+    return key != null &&
+        key.isNotEmpty &&
+        key != 'YOUR_OPENROUTER_API_KEY_HERE';
+  }
+
+  bool get _hasGeminiKey {
+    final key = _geminiKey;
+    return key != null &&
+        key.isNotEmpty &&
+        key != 'YOUR_GEMINI_API_KEY_HERE';
+  }
 
   // ---------------------------------------------------------------------------
   // 1. Existing Medicine Explanation (used in MedicineDetailScreen)

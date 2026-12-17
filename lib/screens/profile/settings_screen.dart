@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../config/app_colors.dart';
+import '../../services/ai_config_service.dart';
 import '../../services/theme_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/user_data_service.dart';
@@ -232,6 +233,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const Divider(),
                       ListTile(
+                        leading: Icon(Icons.key_outlined, color: AppColors.primary),
+                        title: const Text('AI API Keys'),
+                        subtitle: Text(_aiKeysSubtitle()),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _showAiKeysDialog,
+                      ),
+                      const Divider(),
+                      ListTile(
                         leading: Icon(
                           Icons.delete_forever,
                           color: AppColors.red,
@@ -309,5 +318,110 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       },
     );
+  }
+
+  String _aiKeysSubtitle() {
+    final config = AiConfigService();
+    if (config.hasCustomOpenRouterKey || config.hasCustomGeminiKey) {
+      return 'Using your saved custom key(s)';
+    }
+    if (config.hasBuiltInOpenRouterKey || config.hasBuiltInGeminiKey) {
+      return 'Using built-in default key(s)';
+    }
+    return 'Not set (tap to add your key)';
+  }
+
+  Future<void> _showAiKeysDialog() async {
+    final config = AiConfigService();
+    final openRouterCtrl = TextEditingController(
+      text: config.customOpenRouterKey ?? '',
+    );
+    final geminiCtrl = TextEditingController(
+      text: config.customGeminiKey ?? '',
+    );
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('AI API Keys'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Leave blank to use the app\'s built-in default key (if available). '
+                'Any key you save here stays stored on your device.',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: openRouterCtrl,
+                decoration: InputDecoration(
+                  labelText: 'OpenRouter API Key',
+                  hintText: config.hasBuiltInOpenRouterKey
+                      ? 'Built-in key active (enter to override)'
+                      : 'sk-or-v1-...',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: geminiCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Gemini API Key (Fallback)',
+                  hintText: config.hasBuiltInGeminiKey
+                      ? 'Built-in key active (enter to override)'
+                      : 'AIza...',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'clear'),
+            child: const Text('Use Default'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'save'),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    if (action == 'save') {
+      await config.saveKeys(
+        openRouterKey: openRouterCtrl.text,
+        geminiKey: geminiCtrl.text,
+      );
+      if (!mounted) {
+        openRouterCtrl.dispose();
+        geminiCtrl.dispose();
+        return;
+      }
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('AI API keys saved')),
+      );
+    } else if (action == 'clear') {
+      await config.saveKeys(openRouterKey: '', geminiKey: '');
+      if (!mounted) {
+        openRouterCtrl.dispose();
+        geminiCtrl.dispose();
+        return;
+      }
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Reverted to built-in default AI keys')),
+      );
+    }
+
+    openRouterCtrl.dispose();
+    geminiCtrl.dispose();
   }
 }

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:medicine_reminder_app/firebase_options.dart';
 import 'package:medicine_reminder_app/routes/app_routes.dart';
 import 'package:medicine_reminder_app/routes/route_generator.dart';
+import 'package:medicine_reminder_app/services/ai_config_service.dart';
 import 'package:medicine_reminder_app/services/notification_service.dart';
 import 'package:medicine_reminder_app/services/reminder_scheduler.dart';
 import 'package:medicine_reminder_app/services/theme_service.dart';
@@ -44,9 +45,10 @@ void main() async {
     }
   });
 
-  // Initialize theme service
+  // Initialize theme service & persisted AI API keys
   final themeService = ThemeService();
   await themeService.initialize();
+  await AiConfigService().initialize();
 
   runApp(
     MultiProvider(

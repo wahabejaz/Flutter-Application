@@ -79,7 +79,10 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! flutter build apk --debug 2>&1 | tee /tmp/apk_build.log; then
+          if ! flutter build apk --debug \
+            --dart-define=OPENROUTER_API_KEY="${{ secrets.OPENROUTER_API_KEY }}" \
+            --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            2>&1 | tee /tmp/apk_build.log; then
             ERR=$(tail -n 30 /tmp/apk_build.log | sed ':a;N;$!ba;s/\n/%0A/g')
             echo "::error title=APK Build Failure::$ERR"
             exit 1
