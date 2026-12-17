@@ -11,6 +11,7 @@ import 'package:medicine_reminder_app/services/ai_agent_service.dart';
 import 'package:medicine_reminder_app/services/ai_config_service.dart';
 import 'package:medicine_reminder_app/services/ai_service.dart';
 import 'package:medicine_reminder_app/services/db/sqlite_service.dart';
+import 'package:medicine_reminder_app/services/user_data_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -281,6 +282,32 @@ void main() {
       await config.saveKeys(openRouterKey: '', geminiKey: '');
       expect(config.hasCustomOpenRouterKey, isFalse);
       expect(config.hasCustomGeminiKey, isFalse);
+    });
+  });
+
+  group('UserDataService 1-month demo seeder', () {
+    test('seeds 4 medicines and 37 days of schedules readable by AiAgentService', () async {
+      final service = UserDataService(
+        cancelAllNotifications: () async {},
+      );
+      final now = DateTime(2026, 12, 17, 10, 0);
+      final summary = await service.seedOneMonthDemoData(
+        'demo-user',
+        nowOverride: now,
+      );
+
+      expect(summary.medicinesCount, 4);
+      // 7 daily doses across 4 medicines * 37 days (-29..+7) = 259 schedules
+      expect(summary.schedulesCount, 259);
+
+      final agent = AiAgentService(getDatabase: () async => database);
+      final ctx = await agent.loadContext('demo-user', nowOverride: now);
+
+      expect(ctx.medicines.length, 4);
+      expect(ctx.todayTakenCount, 4);
+      expect(ctx.todayPendingCount, 3);
+      expect(ctx.lowStockMedicines.length, 2);
+      expect(ctx.streakDays, greaterThanOrEqualTo(4));
     });
   });
 }

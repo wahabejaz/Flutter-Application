@@ -65,13 +65,13 @@ class _MainShellScreenState extends State<MainShellScreen> {
       onOpenProfile: () => setState(() => _selectedIndex = 4),
       onOpenRefills: _openRefills,
     ),
-    const ScheduleScreen(),
+    ScheduleScreen(key: ValueKey('schedule-$_refreshVersion')),
     MedicineHubScreen(
       key: ValueKey('medicines-$_refreshVersion-$_showRefillsTab'),
       initialRefills: _showRefillsTab,
     ),
-    const InsightsScreen(),
-    const ProfileScreen(),
+    InsightsScreen(key: ValueKey('insights-$_refreshVersion')),
+    ProfileScreen(onDataChanged: () => setState(() => _refreshVersion++)),
   ];
 
   @override

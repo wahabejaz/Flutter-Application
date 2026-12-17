@@ -8,13 +8,67 @@ import '../../services/user_data_service.dart';
 /// Profile Screen
 /// Shows user profile and app settings
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  final VoidCallback? onDataChanged;
+
+  const ProfileScreen({super.key, this.onDataChanged});
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
+  bool _isSeedingDemo = false;
+
+  Future<void> _uploadDemoData() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || _isSeedingDemo) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Upload 1-Month Demo Data'),
+        content: const Text(
+          'This will replace your current data with 4 sample medicines and 1 month of schedule & history logs so you can test all screens and AI features immediately.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Load Demo Data'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+    setState(() => _isSeedingDemo = true);
+    try {
+      final summary = await UserDataService().seedOneMonthDemoData(uid);
+      widget.onDataChanged?.call();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Loaded ${summary.medicinesCount} medicines and ${summary.schedulesCount} schedule entries!',
+          ),
+          backgroundColor: AppColors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to load demo data: $e'),
+          backgroundColor: AppColors.red,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSeedingDemo = false);
+    }
+  }
 
   Future<void> _resetAppData() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -46,6 +100,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (confirmed == true) {
       try {
         await UserDataService().clearCurrentUserData(uid);
+        widget.onDataChanged?.call();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -155,6 +210,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     onTap: () {
                       Navigator.pushNamed(context, AppRoutes.settings);
                     },
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.dataset_outlined, color: AppColors.primary),
+                    title: const Text('Upload Demo Data'),
+                    subtitle: const Text('Load 1 month of sample medicines & logs'),
+                    trailing: _isSeedingDemo
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.chevron_right),
+                    onTap: _isSeedingDemo ? null : _uploadDemoData,
                   ),
                   const Divider(height: 1),
                   ListTile(
