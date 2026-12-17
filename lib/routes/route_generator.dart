@@ -12,8 +12,10 @@ import '../screens/auth/forgot_password_screen.dart';
 import '../screens/auth/verify_email_screen.dart';
 import '../screens/home/main_shell_screen.dart';
 import '../screens/home/add_medicine_screen.dart';
+import '../screens/home/ai_assistant_screen.dart';
 import '../screens/home/edit_medicine_screen.dart';
 import '../screens/home/medicine_detail_screen.dart';
+import '../screens/home/prescription_scanner_screen.dart';
 import '../screens/schedule/schedule_screen.dart';
 import '../screens/history/history_screen.dart';
 import '../screens/profile/profile_screen.dart';
@@ -39,6 +41,8 @@ class RouteGenerator {
       AppRoutes.profile,
       AppRoutes.editProfile,
       AppRoutes.settings,
+      AppRoutes.aiAssistant,
+      AppRoutes.prescriptionScanner,
     ];
 
     if (protectedRoutes.contains(settings.name) && !isFullyAuthenticated) {
@@ -108,6 +112,12 @@ class RouteGenerator {
         return MaterialPageRoute(builder: (_) => const EditProfileScreen());
       case AppRoutes.settings:
         return MaterialPageRoute(builder: (_) => const SettingsScreen());
+      case AppRoutes.aiAssistant:
+        return MaterialPageRoute(builder: (_) => const AiAssistantScreen());
+      case AppRoutes.prescriptionScanner:
+        return MaterialPageRoute(
+          builder: (_) => const PrescriptionScannerScreen(),
+        );
     }
 
     return MaterialPageRoute(

@@ -35,6 +35,23 @@ class _MainShellScreenState extends State<MainShellScreen> {
     }
   }
 
+  Future<void> _openAiAssistant() async {
+    final result = await Navigator.pushNamed(context, AppRoutes.aiAssistant);
+    if (result == true && mounted) {
+      setState(() => _refreshVersion++);
+    }
+  }
+
+  Future<void> _openPrescriptionScanner() async {
+    final result = await Navigator.pushNamed(
+      context,
+      AppRoutes.prescriptionScanner,
+    );
+    if (result == true && mounted) {
+      setState(() => _refreshVersion++);
+    }
+  }
+
   void _openRefills() {
     setState(() {
       _showRefillsTab = true;
@@ -63,13 +80,34 @@ class _MainShellScreenState extends State<MainShellScreen> {
     return Scaffold(
       body: IndexedStack(index: _selectedIndex, children: _pages),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-      floatingActionButton: FloatingActionButton(
-        onPressed: _addMedicine,
-        tooltip: 'Add medicine',
-        backgroundColor: todayColors.fabBackground,
-        foregroundColor: todayColors.fabForeground,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        child: const Icon(Icons.add),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.small(
+            heroTag: 'scan_rx_fab',
+            onPressed: _openPrescriptionScanner,
+            tooltip: 'Scan prescription (AI)',
+            child: const Icon(Icons.document_scanner_outlined),
+          ),
+          const SizedBox(height: 10),
+          FloatingActionButton.small(
+            heroTag: 'ask_ai_fab',
+            onPressed: _openAiAssistant,
+            tooltip: 'AI Medication Assistant',
+            child: const Icon(Icons.smart_toy_outlined),
+          ),
+          const SizedBox(height: 12),
+          FloatingActionButton(
+            heroTag: 'add_med_fab',
+            onPressed: _addMedicine,
+            tooltip: 'Add medicine',
+            backgroundColor: todayColors.fabBackground,
+            foregroundColor: todayColors.fabForeground,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            child: const Icon(Icons.add),
+          ),
+        ],
       ),
       bottomNavigationBar: NavigationBarTheme(
         data: NavigationBarThemeData(

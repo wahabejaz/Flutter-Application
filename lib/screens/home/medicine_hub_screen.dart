@@ -20,6 +20,16 @@ class MedicineHubScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Medicines'),
+          actions: [
+            TextButton.icon(
+              onPressed: () => Navigator.pushNamed(
+                context,
+                AppRoutes.prescriptionScanner,
+              ),
+              icon: const Icon(Icons.document_scanner_outlined, size: 18),
+              label: const Text('Scan Rx'),
+            ),
+          ],
           bottom: const TabBar(
             tabs: [
               Tab(text: 'My medicines'),

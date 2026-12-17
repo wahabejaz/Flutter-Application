@@ -19,4 +19,6 @@ class AppRoutes {
   static const String profile = '/profile';
   static const String editProfile = '/edit-profile';
   static const String settings = '/settings';
+  static const String aiAssistant = '/ai-assistant';
+  static const String prescriptionScanner = '/prescription-scanner';
 }
