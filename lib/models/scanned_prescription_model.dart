@@ -1,3 +1,6 @@
+import '../utils/form_validators.dart';
+import '../config/app_policy.dart';
+
 /// Data models for AI Prescription Scanner results.
 ///
 /// Represents each medicine extracted from a prescription image along with
@@ -5,10 +8,11 @@
 class ScannedMedicineItem {
   String name;
   String dosage;
-  String frequency; // 'Daily', 'Weekly', or 'As Needed'
+  String frequency; // 'Daily', 'Weekly', 'Monthly', 'As Needed' or 'Unknown'
   List<String> reminderTimes; // 24-hour 'HH:mm' strings, e.g. ['08:00', '20:00']
-  int durationDays;
-  int quantity;
+  List<int> reminderWeekdays; // ISO weekdays: Monday=1 through Sunday=7
+  int? durationDays;
+  int? quantity;
   String notes;
   double estimatedPricePkr;
   String priceUnitLabel; // e.g. 'per pack (10 tablets)'
@@ -17,10 +21,11 @@ class ScannedMedicineItem {
   ScannedMedicineItem({
     required this.name,
     required this.dosage,
-    this.frequency = 'Daily',
-    this.reminderTimes = const ['09:00'],
-    this.durationDays = 7,
-    this.quantity = 10,
+    this.frequency = 'Unknown',
+    this.reminderTimes = const [],
+    this.reminderWeekdays = const [],
+    this.durationDays,
+    this.quantity,
     this.notes = '',
     this.estimatedPricePkr = 0,
     this.priceUnitLabel = 'estimated pack',
@@ -34,48 +39,69 @@ class ScannedMedicineItem {
     if (rawTimes is List) {
       for (final t in rawTimes) {
         final s = t.toString().trim();
-        if (RegExp(r'^\d{1,2}:\d{2}$').hasMatch(s)) {
-          final parts = s.split(':');
-          final h = parts[0].padLeft(2, '0');
-          final m = parts[1].padLeft(2, '0');
-          parsedTimes.add('$h:$m');
+        if (AppValidators.isValidReminderTime(s)) {
+          final normalized = AppValidators.parseReminderTimes(s)?.single;
+          if (normalized != null && !parsedTimes.contains(normalized)) {
+            parsedTimes.add(normalized);
+          }
+        }
+      }
+    }
+    if (parsedTimes.length > AppPolicy.maxReminderTimes) parsedTimes.clear();
+    final rawWeekdays = json['reminderWeekdays'];
+    final parsedWeekdays = <int>{};
+    if (rawWeekdays is List) {
+      for (final day in rawWeekdays) {
+        if (day is num && day == day.toInt() && day >= 1 && day <= 7) {
+          parsedWeekdays.add(day.toInt());
         }
       }
     }
 
-    final rawFreq = (json['frequency'] ?? 'Daily').toString().trim();
+    final rawFreq = (json['frequency'] ?? '').toString().trim();
     final normalizedFreq = switch (rawFreq.toLowerCase()) {
+      'daily' => 'Daily',
       'weekly' => 'Weekly',
+      'monthly' => 'Monthly',
       'as needed' || 'prn' || 'sos' => 'As Needed',
-      _ => 'Daily',
+      _ => 'Unknown',
     };
 
-    if (parsedTimes.isEmpty && normalizedFreq != 'As Needed') {
-      parsedTimes.add('09:00');
-    }
+    parsedTimes.sort();
 
-    final duration = (json['durationDays'] is num)
-        ? (json['durationDays'] as num).toInt().clamp(1, 365)
-        : 7;
+    final rawDuration = json['durationDays'];
+    final duration = rawDuration is num &&
+            rawDuration == rawDuration.toInt() &&
+            rawDuration >= 1 &&
+            rawDuration <= 365
+        ? rawDuration.toInt()
+        : null;
 
-    final qty = (json['quantity'] is num)
-        ? (json['quantity'] as num).toInt().clamp(1, 500)
-        : (duration * (parsedTimes.isEmpty ? 1 : parsedTimes.length));
+    final rawQuantity = json['quantity'];
+    final quantity = rawQuantity is num &&
+            rawQuantity == rawQuantity.toInt() &&
+            rawQuantity >= 0 &&
+            rawQuantity <= 500
+        ? rawQuantity.toInt()
+        : null;
 
     final price = (json['estimatedPricePkr'] is num)
         ? (json['estimatedPricePkr'] as num).toDouble().clamp(0, 1000000).toDouble()
         : double.tryParse(json['estimatedPricePkr']?.toString() ?? '') ?? 0.0;
 
     return ScannedMedicineItem(
-      name: (json['name'] ?? 'Unknown Medicine').toString().trim(),
-      dosage: (json['dosage'] ?? '1 tablet').toString().trim(),
+      name: (json['name'] ?? '').toString().trim(),
+      dosage: (json['dosage'] ?? '').toString().trim(),
       frequency: normalizedFreq,
       reminderTimes: parsedTimes,
+      reminderWeekdays: parsedWeekdays.toList()..sort(),
       durationDays: duration,
-      quantity: qty,
+      quantity: quantity,
       notes: (json['notes'] ?? '').toString().trim(),
       estimatedPricePkr: price,
-      priceUnitLabel: (json['priceUnitLabel'] ?? 'estimated Pakistani retail').toString().trim(),
+        priceUnitLabel: price > 0
+          ? 'Unverified AI estimate; confirm with a licensed pharmacy'
+          : 'No verified price source',
     );
   }
 }

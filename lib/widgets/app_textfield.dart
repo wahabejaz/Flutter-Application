@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import '../config/app_colors.dart';
-
 /// Custom App TextField Widget
 /// Provides consistent text field styling across the app
 class AppTextField extends StatefulWidget {
@@ -62,6 +60,7 @@ class _AppTextFieldState extends State<AppTextField> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return TextFormField(
       controller: widget.controller,
       obscureText: _obscureText,
@@ -86,7 +85,7 @@ class _AppTextFieldState extends State<AppTextField> {
             ? IconButton(
                 icon: Icon(
                   _obscureText ? Icons.visibility_off : Icons.visibility,
-                  color: AppColors.textSecondary,
+                  color: colorScheme.onSurfaceVariant,
                 ),
                 onPressed: () {
                   setState(() {
@@ -96,31 +95,33 @@ class _AppTextFieldState extends State<AppTextField> {
               )
             : widget.suffixIcon,
         filled: true,
-        fillColor: widget.enabled ? Colors.white : Colors.grey.shade100,
+        fillColor: widget.enabled
+            ? colorScheme.surfaceContainerLowest
+            : colorScheme.surfaceContainerHighest,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: Colors.grey.shade300),
+          borderSide: BorderSide(color: colorScheme.outlineVariant),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: Colors.grey.shade300),
+          borderSide: BorderSide(color: colorScheme.outlineVariant),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.primary, width: 2),
+          borderSide: BorderSide(color: colorScheme.primary, width: 2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.red),
+          borderSide: BorderSide(color: colorScheme.error),
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.red, width: 2),
+          borderSide: BorderSide(color: colorScheme.error, width: 2),
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       ),
       style: TextStyle(
-        color: widget.enabled ? AppColors.textPrimary : AppColors.textSecondary,
+        color: widget.enabled ? colorScheme.onSurface : colorScheme.onSurfaceVariant,
         fontSize: 16,
       ),
     );

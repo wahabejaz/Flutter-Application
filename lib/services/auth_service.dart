@@ -1,10 +1,11 @@
 import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:flutter/foundation.dart';
 import '../models/user_model.dart';
-import 'db/medicine_dao.dart';
 import 'db/sqlite_service.dart';
 import 'notification_service.dart';
+import 'reminder_scheduler.dart';
 
 /// Authentication Service
 /// Handles user authentication with Firebase Auth and Google Sign In
@@ -24,6 +25,7 @@ class AuthService {
     String email,
     String password,
   ) async {
+    final previousUid = _auth.currentUser?.uid;
     final userCredential = await _auth.signInWithEmailAndPassword(
       email: email,
       password: password,
@@ -31,6 +33,9 @@ class AuthService {
 
     // Save user data to local database
     await _saveUserToLocalDatabase(userCredential.user);
+    if (previousUid != userCredential.user?.uid) {
+      await _refreshNotificationsForAccount(userCredential.user?.uid);
+    }
 
     return userCredential;
   }
@@ -40,6 +45,7 @@ class AuthService {
     String email,
     String password,
   ) async {
+    final previousUid = _auth.currentUser?.uid;
     final userCredential = await _auth.createUserWithEmailAndPassword(
       email: email,
       password: password,
@@ -47,6 +53,9 @@ class AuthService {
 
     // Save user data to local database
     await _saveUserToLocalDatabase(userCredential.user);
+    if (previousUid != userCredential.user?.uid) {
+      await _refreshNotificationsForAccount(userCredential.user?.uid);
+    }
 
     return userCredential;
   }
@@ -54,6 +63,7 @@ class AuthService {
   /// Sign in with Google
   Future<firebase_auth.UserCredential?> signInWithGoogle() async {
     try {
+      final previousUid = _auth.currentUser?.uid;
       // Trigger the authentication flow
       final GoogleSignInAccount? googleUser = await _googleSignIn.signIn();
 
@@ -77,6 +87,9 @@ class AuthService {
 
       // Save user data to local database
       await _saveUserToLocalDatabase(userCredential.user);
+      if (previousUid != userCredential.user?.uid) {
+        await _refreshNotificationsForAccount(userCredential.user?.uid);
+      }
 
       return userCredential;
     } catch (e) {
@@ -86,21 +99,33 @@ class AuthService {
 
   /// Sign out
   Future<void> signOut() async {
-    final user = _auth.currentUser;
-    if (user != null) {
-      final medicines = await MedicineDAO().getAllMedicines(user.uid);
-      final notifications = NotificationService();
-      for (final medicine in medicines) {
-        if (medicine.id != null) {
-          await notifications.cancelMedicineNotifications(medicine.id!);
-        }
-      }
+    try {
+      await NotificationService().cancelAllNotifications();
+    } catch (error) {
+      debugPrint('Could not cancel reminders during sign-out: $error');
     }
 
     try {
       await _googleSignIn.signOut();
     } finally {
       await _auth.signOut();
+    }
+  }
+
+  Future<void> _refreshNotificationsForAccount(String? uid) async {
+    final notifications = NotificationService();
+    try {
+      await notifications.initialize();
+      await notifications.cancelAllNotifications();
+      if (uid == null) return;
+
+      final scheduler = ReminderScheduler(notificationService: notifications);
+      await scheduler.cancelExpiredReminders(uid: uid);
+      await scheduler.refreshUpcomingSchedules(uid: uid);
+      await scheduler.rescheduleAllNotifications(uid: uid);
+      await scheduler.markOverdueSchedulesAsMissed(uid: uid);
+    } catch (error) {
+      debugPrint('Could not restore reminders for the signed-in account: $error');
     }
   }
 

@@ -18,12 +18,12 @@ class MedicineDAO {
   }
 
   /// Get medicine by ID
-  Future<Medicine?> getMedicineById(int id) async {
+  Future<Medicine?> getMedicineById(int id, {required String uid}) async {
     final db = await _dbService.database;
     final List<Map<String, dynamic>> maps = await db.query(
       'medicines',
-      where: 'id = ?',
-      whereArgs: [id],
+      where: 'id = ? AND uid = ?',
+      whereArgs: [id, uid],
     );
     if (maps.isEmpty) return null;
     return Medicine.fromMap(maps.first);
@@ -31,25 +31,38 @@ class MedicineDAO {
 
   /// Insert a new medicine
   Future<int> insertMedicine(Medicine medicine) async {
+    if (medicine.uid.trim().isEmpty) {
+      throw ArgumentError.value(medicine.uid, 'medicine.uid', 'must not be empty');
+    }
     final db = await _dbService.database;
     return await db.insert('medicines', medicine.toMap());
   }
 
   /// Update an existing medicine
-  Future<int> updateMedicine(Medicine medicine) async {
+  Future<int> updateMedicine(Medicine medicine, {required String uid}) async {
+    if (medicine.uid != uid) return 0;
     final db = await _dbService.database;
     return await db.update(
       'medicines',
       medicine.toMap(),
-      where: 'id = ?',
-      whereArgs: [medicine.id],
+      where: 'id = ? AND uid = ?',
+      whereArgs: [medicine.id, uid],
     );
   }
 
   /// Delete a medicine
-  Future<int> deleteMedicine(int id) async {
+  Future<int> deleteMedicine(int id, {required String uid}) async {
     final db = await _dbService.database;
     return db.transaction((transaction) async {
+      final owned = await transaction.query(
+        'medicines',
+        columns: ['id'],
+        where: 'id = ? AND uid = ?',
+        whereArgs: [id, uid],
+        limit: 1,
+      );
+      if (owned.isEmpty) return 0;
+
       await transaction.delete(
         'history',
         where: 'medicineId = ?',
@@ -62,20 +75,27 @@ class MedicineDAO {
       );
       return transaction.delete(
         'medicines',
-        where: 'id = ?',
-        whereArgs: [id],
+        where: 'id = ? AND uid = ?',
+        whereArgs: [id, uid],
       );
     });
   }
 
   /// Update medicine stock count
-  Future<int> updateStockCount(int id, int stockCount) async {
+  Future<int> updateStockCount(
+    int id,
+    int stockCount, {
+    required String uid,
+  }) async {
+    if (stockCount < 0) {
+      throw ArgumentError.value(stockCount, 'stockCount', 'must not be negative');
+    }
     final db = await _dbService.database;
     return await db.update(
       'medicines',
       {'stockCount': stockCount, 'updatedAt': DateTime.now().toIso8601String()},
-      where: 'id = ?',
-      whereArgs: [id],
+      where: 'id = ? AND uid = ?',
+      whereArgs: [id, uid],
     );
   }
 }

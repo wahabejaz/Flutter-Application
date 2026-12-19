@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../routes/app_routes.dart';
-import '../../config/app_colors.dart';
 import '../../services/auth_service.dart';
 import '../../services/user_data_service.dart';
 
@@ -54,7 +54,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           content: Text(
             'Loaded ${summary.medicinesCount} medicines and ${summary.schedulesCount} schedule entries!',
           ),
-          backgroundColor: AppColors.green,
         ),
       );
     } catch (e) {
@@ -62,7 +61,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Failed to load demo data: $e'),
-          backgroundColor: AppColors.red,
         ),
       );
     } finally {
@@ -89,7 +87,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
             ),
             child: const Text('Reset'),
           ),
@@ -105,7 +104,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('App data reset successfully'),
-              backgroundColor: AppColors.green,
             ),
           );
         }
@@ -114,7 +112,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text('Failed to reset app data: $e'),
-              backgroundColor: AppColors.red,
             ),
           );
         }
@@ -125,19 +122,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: const Text(
-          'Profile',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        backgroundColor: Colors.white,
-        elevation: 0,
+        title: const Text('Profile'),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
@@ -149,23 +138,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
               width: 100,
               height: 100,
               decoration: BoxDecoration(
-                color: AppColors.primary,
+                color: colorScheme.primary,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.person,
                 size: 50,
-                color: Colors.white,
+                color: colorScheme.onPrimary,
               ),
             ),
             const SizedBox(height: 16),
             // User Email
             Text(
               user?.email ?? 'Not signed in',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
-                color: AppColors.textPrimary,
+                color: colorScheme.onSurface,
               ),
             ),
             if (user?.displayName != null) ...[
@@ -174,7 +163,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 user!.displayName!,
                 style: TextStyle(
                   fontSize: 14,
-                  color: AppColors.textSecondary,
+                  color: colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -182,7 +171,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             // Menu Items
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: colorScheme.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [
                   BoxShadow(
@@ -195,7 +184,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: Column(
                 children: [
                   ListTile(
-                    leading: const Icon(Icons.edit, color: AppColors.primary),
+                    leading: Icon(Icons.edit, color: colorScheme.primary),
                     title: const Text('Edit Profile'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () {
@@ -204,30 +193,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   const Divider(height: 1),
                   ListTile(
-                    leading: const Icon(Icons.settings, color: AppColors.primary),
+                    leading: Icon(Icons.settings, color: colorScheme.primary),
                     title: const Text('Settings'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () {
                       Navigator.pushNamed(context, AppRoutes.settings);
                     },
                   ),
+                  if (kDebugMode) ...[
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: Icon(Icons.dataset_outlined, color: colorScheme.primary),
+                      title: const Text('Upload Demo Data'),
+                      subtitle: const Text('Load 1 month of sample medicines & logs'),
+                      trailing: _isSeedingDemo
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.chevron_right),
+                      onTap: _isSeedingDemo ? null : _uploadDemoData,
+                    ),
+                  ],
                   const Divider(height: 1),
                   ListTile(
-                    leading: const Icon(Icons.dataset_outlined, color: AppColors.primary),
-                    title: const Text('Upload Demo Data'),
-                    subtitle: const Text('Load 1 month of sample medicines & logs'),
-                    trailing: _isSeedingDemo
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.chevron_right),
-                    onTap: _isSeedingDemo ? null : _uploadDemoData,
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.refresh, color: Colors.orange),
+                    leading: Icon(Icons.refresh, color: colorScheme.tertiary),
                     title: const Text('Reset App Data'),
                     subtitle: const Text('Delete all medicines and history'),
                     trailing: const Icon(Icons.chevron_right),
@@ -256,8 +247,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   }
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.red,
-                  foregroundColor: Colors.white,
+                  backgroundColor: colorScheme.error,
+                  foregroundColor: colorScheme.onError,
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),

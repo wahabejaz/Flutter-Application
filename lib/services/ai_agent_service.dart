@@ -2,9 +2,12 @@ import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/medicine_model.dart';
+import '../models/scanned_prescription_model.dart';
+import '../config/app_policy.dart';
 import 'db/medicine_dao.dart';
 import 'db/sqlite_service.dart';
 import 'reminder_scheduler.dart';
+import '../utils/form_validators.dart';
 
 /// Snapshot of a single scheduled dose for today.
 class TodayDoseInfo {
@@ -55,7 +58,7 @@ class AiAppContext {
       todayDoses.where((d) => d.status == 'missed').toList();
 
   List<Medicine> get lowStockMedicines =>
-      medicines.where((m) => m.stockCount <= 5).toList();
+      medicines.where((m) => m.stockCount <= AppPolicy.lowStockThreshold).toList();
 
   int get adherence7DayPercent =>
       total7Days == 0 ? 100 : ((taken7Days / total7Days) * 100).round();
@@ -270,6 +273,7 @@ class AiAgentService {
       final transitioned = await _scheduler.markAsTaken(
         target.scheduleId,
         target.medicineId,
+        uid: uid,
       );
       if (!transitioned) {
         return AgentActionResult(
@@ -281,19 +285,45 @@ class AiAgentService {
       // Direct DB update fallback (used in unit tests without NotificationService)
       final selectedTarget = target;
       final db = await _getDatabase();
-      final now = DateTime.now().toIso8601String();
+      final now = DateTime.now();
+      var transitioned = false;
       await db.transaction((txn) async {
-        await txn.update(
+        final schedules = await txn.rawQuery('''
+          SELECT s.* FROM schedules s
+          INNER JOIN medicines m ON m.id = s.medicineId
+          WHERE s.id = ? AND s.medicineId = ? AND s.status = 'pending' AND m.uid = ?
+          LIMIT 1
+        ''', [selectedTarget.scheduleId, selectedTarget.medicineId, uid]);
+        if (schedules.isEmpty) return;
+        final schedule = schedules.first;
+        final changed = await txn.update(
           'schedules',
-          {'status': 'taken', 'takenAt': now},
-          where: 'id = ?',
-          whereArgs: [selectedTarget.scheduleId],
+          {'status': 'taken', 'takenAt': now.toIso8601String()},
+          where: 'id = ? AND medicineId = ? AND status = ?',
+          whereArgs: [selectedTarget.scheduleId, selectedTarget.medicineId, 'pending'],
         );
+        if (changed != 1) return;
+        await txn.insert('history', {
+          'medicineId': selectedTarget.medicineId,
+          'scheduleId': selectedTarget.scheduleId,
+          'scheduledDate': schedule['scheduledDate'],
+          'scheduledTime': schedule['scheduledTime'],
+          'status': 'taken',
+          'takenAt': now.toIso8601String(),
+          'createdAt': now.toIso8601String(),
+        });
         await txn.rawUpdate(
-          'UPDATE medicines SET stockCount = MAX(0, stockCount - 1), updatedAt = ? WHERE id = ?',
-          [now, selectedTarget.medicineId],
+          'UPDATE medicines SET stockCount = MAX(0, stockCount - 1), updatedAt = ? WHERE id = ? AND uid = ?',
+          [now.toIso8601String(), selectedTarget.medicineId, uid],
         );
+        transitioned = true;
       });
+      if (!transitioned) {
+        return AgentActionResult(
+          success: false,
+          message: '${target.medicineName} (${target.scheduledTime}) was already updated or is unavailable.',
+        );
+      }
     }
 
     return AgentActionResult(
@@ -305,36 +335,118 @@ class AiAgentService {
   /// Inserts a list of scanned medicines into SQLite and schedules their reminders.
   Future<int> saveScannedMedicines({
     required String uid,
-    required List<dynamic> items,
+    required List<ScannedMedicineItem> items,
     MedicineDAO? medicineDao,
     ReminderScheduler? scheduler,
   }) async {
     final dao = medicineDao ?? MedicineDAO();
     final remScheduler = scheduler ?? _scheduler ?? ReminderScheduler();
-    final now = DateTime.now();
-    var savedCount = 0;
-
-    for (final item in items) {
-      if (item.selected != true) continue;
-      final medicine = Medicine(
-        uid: uid,
-        name: item.name,
-        dosage: item.dosage,
-        frequency: item.frequency,
-        frequencyUnit: item.reminderTimes.length.clamp(1, 10).toString(),
-        startDate: now,
-        endDate: now.add(Duration(days: item.durationDays)),
-        reminderTimes: item.reminderTimes,
-        notes: item.notes.isEmpty ? null : item.notes,
-        iconColor: 0xFF4ECDC4,
-        stockCount: item.quantity,
-        createdAt: now,
-        updatedAt: now,
-      );
-      final id = await dao.insertMedicine(medicine);
-      await remScheduler.scheduleMedicineReminders(medicine.copyWith(id: id));
-      savedCount++;
+    final selectedItems = items.where((item) => item.selected).toList();
+    final validatedItems = <({
+      String name,
+      String dosage,
+      String frequency,
+      List<String> reminderTimes,
+      List<int> reminderWeekdays,
+      String notes,
+      int durationDays,
+      int quantity,
+    })>[];
+    for (final item in selectedItems) {
+      final name = item.name.trim();
+      final dosage = item.dosage.trim();
+      final frequency = item.frequency;
+      final times = item.reminderTimes;
+      if (name.isEmpty || dosage.isEmpty) {
+        throw const FormatException('Every selected medicine needs a name and dosage.');
+      }
+      if (!const {'Daily', 'Weekly', 'Monthly', 'As Needed'}.contains(frequency)) {
+        throw const FormatException('A selected medicine has an unsupported frequency.');
+      }
+      if (frequency != 'As Needed' && times.isEmpty) {
+        throw const FormatException('Add at least one reminder time before saving this medicine.');
+      }
+      if (times.length > AppPolicy.maxReminderTimes) {
+        throw const FormatException('A medicine can have at most 12 reminder times.');
+      }
+      if (times.any((time) => !AppValidators.isValidReminderTime(time)) ||
+          times.toSet().length != times.length) {
+        throw const FormatException('Reminder times must be valid, unique 24-hour times.');
+      }
+      final weekdays = item.reminderWeekdays;
+      if (frequency == 'Weekly' &&
+          (weekdays.isEmpty ||
+              weekdays.any((day) => day < 1 || day > 7) ||
+              weekdays.toSet().length != weekdays.length)) {
+        throw const FormatException('Choose valid weekdays for this weekly medicine.');
+      }
+      final durationDays = item.durationDays;
+      if (durationDays == null || durationDays < 1 || durationDays > 365) {
+        throw const FormatException('Treatment duration must be between 1 and 365 days.');
+      }
+      final quantity = item.quantity;
+      if (quantity == null || quantity < 0 || quantity > 500) {
+        throw const FormatException('Enter an initial medicine quantity from 0 to 500.');
+      }
+      validatedItems.add((
+        name: name,
+        dosage: dosage,
+        frequency: frequency,
+        reminderTimes: List<String>.from(times),
+        reminderWeekdays: List<int>.from(weekdays),
+        notes: item.notes.trim(),
+        durationDays: durationDays,
+        quantity: quantity,
+      ));
     }
-    return savedCount;
+
+    final now = DateTime.now();
+    final insertedMedicineIds = <int>[];
+
+    try {
+      for (final prepared in validatedItems) {
+        final medicine = Medicine(
+          uid: uid,
+          name: prepared.name,
+          dosage: prepared.dosage,
+          frequency: prepared.frequency,
+          frequencyUnit: switch (prepared.frequency) {
+            'Daily' => '1',
+            'Weekly' => '7',
+            'Monthly' => '30',
+            'As Needed' => '0',
+            _ => throw const FormatException('A selected medicine has an unsupported frequency.'),
+          },
+          startDate: now,
+          endDate: now.add(Duration(days: prepared.durationDays)),
+          reminderTimes: prepared.reminderTimes,
+          reminderWeekdays: prepared.frequency == 'Weekly'
+              ? prepared.reminderWeekdays
+              : const [],
+          notes: prepared.notes.isEmpty ? null : prepared.notes,
+          iconColor: 0xFF4ECDC4,
+          stockCount: prepared.quantity,
+          createdAt: now,
+          updatedAt: now,
+        );
+        final id = await dao.insertMedicine(medicine);
+        insertedMedicineIds.add(id);
+        await remScheduler.scheduleMedicineReminders(
+          medicine.copyWith(id: id),
+          uid: uid,
+        );
+      }
+    } catch (_) {
+      for (final id in insertedMedicineIds.reversed) {
+        try {
+          await remScheduler.cancelMedicineReminders(id, uid: uid);
+          await dao.deleteMedicine(id, uid: uid);
+        } catch (_) {
+          // Leave data intact if cleanup fails; the original save error is more useful.
+        }
+      }
+      rethrow;
+    }
+    return insertedMedicineIds.length;
   }
 }

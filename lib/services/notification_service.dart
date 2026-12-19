@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:medicine_reminder_app/models/medicine_model.dart';
+import 'package:medicine_reminder_app/config/app_policy.dart';
 import 'package:medicine_reminder_app/services/db/sqlite_service.dart';
 import 'package:medicine_reminder_app/services/schedule_planner.dart';
 import 'package:sqflite/sqflite.dart';
@@ -132,6 +133,16 @@ class NotificationService {
     debugPrint('🎉 Notification service fully initialized');
   }
 
+  Future<void> refreshLocalTimezone() async {
+    tz.initializeTimeZones();
+    try {
+      final deviceTimezone = await FlutterTimezone.getLocalTimezone();
+      tz.setLocalLocation(tz.getLocation(deviceTimezone.identifier));
+    } catch (error) {
+      debugPrint('Could not refresh device timezone; retaining ${tz.local.name}: $error');
+    }
+  }
+
   /// Check if notification permissions are granted
   Future<bool> hasPermission() async {
     final androidPlugin = _notifications.resolvePlatformSpecificImplementation<
@@ -237,22 +248,22 @@ class NotificationService {
     }
     if (payload.startsWith('reminder:')) {
       final parts = payload.split(':');
-      if (parts.length < 5) return null;
-        final fireEpoch = int.tryParse(parts[4]);
+      if (parts.length < 6) return null;
+        final fireEpoch = int.tryParse(parts[5]);
         final firstFire = fireEpoch == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(fireEpoch).toLocal();
       if (firstFire == null) return null;
       final now = tz.TZDateTime.now(tz.local);
-      if (parts[3] == 'Monthly') return firstFire.toLocal().toString();
+      if (parts[4] == 'Monthly') return firstFire.toLocal().toString();
       final hour = firstFire.hour;
       final minute = firstFire.minute;
-      if (parts[3] == 'Daily') {
+      if (parts[4] == 'Daily') {
         var next = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
         if (!next.isAfter(now)) next = next.add(const Duration(days: 1));
         return next.toString();
       }
-      if (parts[3] == 'Weekly') {
+      if (parts[4] == 'Weekly') {
         final weekday = firstFire.weekday;
         var next = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
         while (next.weekday != weekday || !next.isAfter(now)) {
@@ -401,6 +412,7 @@ class NotificationService {
     required int reminderNotificationId,
     required int scheduleId,
     required int medicineId,
+    required String uid,
     required String title,
     required String body,
   }) async {
@@ -429,7 +441,7 @@ class NotificationService {
       fireDate,
       details,
       androidScheduleMode: await _androidScheduleMode(),
-      payload: 'snooze:$scheduleId:$medicineId',
+      payload: 'snooze:$uid:$scheduleId:$medicineId',
     );
   }
 
@@ -659,9 +671,9 @@ class NotificationService {
       final pending = await _notifications.pendingNotificationRequests();
       for (final notification in pending) {
         final payload = notification.payload?.split(':') ?? const <String>[];
-        if (payload.length == 3 &&
+        if (payload.length == 4 &&
             payload[0] == 'snooze' &&
-            int.tryParse(payload[2]) == medicineId) {
+          int.tryParse(payload[3]) == medicineId) {
           await _notifications.cancel(notification.id);
         }
       }
@@ -866,19 +878,21 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
     String? frequency;
     Map<String, dynamic>? reminderMedicine;
 
-    if (payload.length >= 5 && payload[0] == 'reminder') {
-      medicineId = int.tryParse(payload[1]);
-      reminderIndex = int.tryParse(payload[2]);
-      if (medicineId == null) return;
+    String? uid;
+    if (payload.length >= 6 && payload[0] == 'reminder') {
+      uid = payload[1];
+      medicineId = int.tryParse(payload[2]);
+      reminderIndex = int.tryParse(payload[3]);
+      if (medicineId == null || uid.isEmpty) return;
       final medicineRows = await db.query(
         'medicines',
-        where: 'id = ?',
-        whereArgs: [medicineId],
+        where: 'id = ? AND uid = ?',
+        whereArgs: [medicineId, uid],
         limit: 1,
       );
       if (medicineRows.isEmpty) return;
       reminderMedicine = medicineRows.first;
-      frequency = payload[3];
+      frequency = payload[4];
       final reminderTimes =
           (reminderMedicine['reminderTimes'] as String? ?? '')
           .split(',')
@@ -905,18 +919,19 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
           break;
         }
       }
-    } else if (payload.length == 3 && payload[0] == 'snooze') {
-      scheduleId = int.tryParse(payload[1]);
-      medicineId = int.tryParse(payload[2]);
+    } else if (payload.length == 4 && payload[0] == 'snooze') {
+      uid = payload[1];
+      scheduleId = int.tryParse(payload[2]);
+      medicineId = int.tryParse(payload[3]);
     }
 
-    if (scheduleId == null || medicineId == null) return;
-    final schedule = await db.query(
-      'schedules',
-      where: 'id = ? AND medicineId = ? AND status = ?',
-      whereArgs: [scheduleId, medicineId, 'pending'],
-      limit: 1,
-    );
+    if (scheduleId == null || medicineId == null || uid == null) return;
+    final schedule = await db.rawQuery('''
+      SELECT s.* FROM schedules s
+      INNER JOIN medicines m ON m.id = s.medicineId
+      WHERE s.id = ? AND s.medicineId = ? AND s.status = ? AND m.uid = ?
+      LIMIT 1
+    ''', [scheduleId, medicineId, 'pending', uid]);
     if (schedule.isEmpty) return;
     final monthlyIndex = reminderIndex;
     final monthlyMedicine = reminderMedicine;
@@ -924,8 +939,8 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
     if (actionId == 'snooze_10') {
       final medicine = await db.query(
         'medicines',
-        where: 'id = ?',
-        whereArgs: [medicineId],
+        where: 'id = ? AND uid = ?',
+        whereArgs: [medicineId, uid],
         limit: 1,
       );
       if (medicine.isEmpty) return;
@@ -933,6 +948,7 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
         reminderNotificationId: response.id ?? medicineId * 100,
         scheduleId: scheduleId,
         medicineId: medicineId,
+        uid: uid,
         title: 'Medicine Reminder',
         body: 'Snoozed: it\'s time to take ${medicine.first['name']}',
       );
@@ -945,6 +961,8 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
           medicineId,
           monthlyIndex,
           monthlyMedicine,
+          uid,
+          response.id,
         );
       }
       return;
@@ -965,8 +983,8 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
       final updated = await transaction.update(
         'schedules',
         {'status': 'taken', 'takenAt': now.toIso8601String()},
-        where: 'id = ? AND status = ?',
-        whereArgs: [scheduleId, 'pending'],
+        where: 'id = ? AND medicineId = ? AND status = ?',
+        whereArgs: [scheduleId, medicineId, 'pending'],
       );
       if (updated != 1) return;
 
@@ -985,14 +1003,14 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
       await transaction.rawUpdate(
-        'UPDATE medicines SET stockCount = CASE WHEN stockCount > 0 THEN stockCount - 1 ELSE 0 END, updatedAt = ? WHERE id = ?',
-        [now.toIso8601String(), medicineId],
+        'UPDATE medicines SET stockCount = CASE WHEN stockCount > 0 THEN stockCount - 1 ELSE 0 END, updatedAt = ? WHERE id = ? AND uid = ?',
+        [now.toIso8601String(), medicineId, uid],
       );
       final updatedMedicine = await transaction.query(
         'medicines',
         columns: ['name', 'stockCount'],
-        where: 'id = ?',
-        whereArgs: [medicineId],
+        where: 'id = ? AND uid = ?',
+        whereArgs: [medicineId, uid],
         limit: 1,
       );
       if (updatedMedicine.isNotEmpty) {
@@ -1001,7 +1019,7 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
       }
     });
 
-    if (medicineName != null && stockCount <= 5) {
+    if (medicineName != null && stockCount <= AppPolicy.lowStockThreshold) {
       await service.scheduleNotification(
         id: -medicineId,
         title: stockCount == 0 ? 'Out of Stock Alert' : 'Low Stock Alert',
@@ -1020,6 +1038,8 @@ Future<void> _processMedicineAction(NotificationResponse response) async {
         medicineId,
         monthlyIndex,
         monthlyMedicine,
+        uid,
+        response.id,
       );
     }
   } catch (error) {
@@ -1033,7 +1053,10 @@ Future<void> _rearmMonthlyReminder(
   int medicineId,
   int reminderIndex,
   Map<String, dynamic> medicineRow,
+  String uid,
+  int? notificationId,
 ) async {
+  if (notificationId == null) return;
   final medicine = Medicine.fromMap(medicineRow);
   if (reminderIndex >= medicine.reminderTimes.length) return;
   final timeParts = medicine.reminderTimes[reminderIndex].split(':');
@@ -1043,12 +1066,14 @@ Future<void> _rearmMonthlyReminder(
   if (hour == null || minute == null) return;
 
   final time = TimeOfDay(hour: hour, minute: minute);
-  final next = MedicineSchedulePlanner.nextOccurrence(
+  final nextSixMonths = MedicineSchedulePlanner.occurrences(
     medicine: medicine,
     time: time,
     now: tz.TZDateTime.now(tz.local),
+    through: tz.TZDateTime.now(tz.local).add(const Duration(days: 366)),
   );
-  if (next == null) return;
+  if (nextSixMonths.length < AppPolicy.monthlyNotificationHorizon) return;
+  final next = nextSixMonths[AppPolicy.monthlyNotificationHorizon - 1];
 
   final scheduledTime = medicine.reminderTimes[reminderIndex];
   final dateStr = next.toIso8601String().split('T').first;
@@ -1069,10 +1094,10 @@ Future<void> _rearmMonthlyReminder(
   }
 
   await service.scheduleMedicineReminder(
-    id: medicineId * 100 + reminderIndex,
+    id: notificationId,
     title: 'Medicine Reminder',
     body: 'It\'s time to take ${medicine.name}',
     firstFireDate: next,
-    payload: 'reminder:$medicineId:$reminderIndex:Monthly:${next.millisecondsSinceEpoch}',
+    payload: 'reminder:$uid:$medicineId:$reminderIndex:Monthly:${next.millisecondsSinceEpoch}:6',
   );
 }

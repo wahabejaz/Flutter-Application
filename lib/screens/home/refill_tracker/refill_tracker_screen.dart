@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../../../config/app_colors.dart';
+import '../../../config/app_policy.dart';
 import '../../../models/medicine_model.dart';
 import '../../../services/db/medicine_dao.dart';
 
@@ -35,7 +35,7 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
       final allMedicines = await _medicineDAO.getAllMedicines(user.uid);
       // Filter medicines with low stock (less than 10)
       _lowStockMedicines = allMedicines
-          .where((medicine) => medicine.stockCount < 10)
+          .where((medicine) => medicine.stockCount <= AppPolicy.lowStockThreshold)
           .toList();
 
       // Sort by stock count (lowest first)
@@ -55,14 +55,20 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
 
   Future<void> _updateStockCount(Medicine medicine, int newCount) async {
     try {
-      await _medicineDAO.updateStockCount(medicine.id!, newCount);
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+      final updated = await _medicineDAO.updateStockCount(
+        medicine.id!,
+        newCount,
+        uid: uid,
+      );
+      if (updated != 1) throw StateError('Medicine is no longer available to this account.');
       await _loadLowStockMedicines(); // Refresh the list
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Stock count updated successfully'),
-            backgroundColor: AppColors.green,
           ),
         );
       }
@@ -116,20 +122,18 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-        appBar: widget.embedded
+      appBar: widget.embedded
           ? null
           : AppBar(
-        title: const Text('Refill Tracker'),
-        backgroundColor: AppColors.pastelOrange,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadLowStockMedicines,
-            tooltip: 'Refresh',
-          ),
-        ],
-        ),
+              title: const Text('Refill Tracker'),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _loadLowStockMedicines,
+                  tooltip: 'Refresh',
+                ),
+              ],
+            ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _lowStockMedicines.isEmpty
@@ -146,21 +150,20 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
           Icon(
             Icons.check_circle,
             size: 80,
-            color: AppColors.green,
+            color: Theme.of(context).colorScheme.tertiary,
           ),
           const SizedBox(height: 16),
-          const Text(
+          Text(
             'All medicines are well stocked!',
-            style: TextStyle(
-              fontSize: 18,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.bold,
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'No refills needed at this time.',
-            style: TextStyle(
-              color: Colors.grey,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -169,6 +172,7 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
   }
 
   Widget _buildMedicinesList() {
+    final colorScheme = Theme.of(context).colorScheme;
     return ListView.builder(
       padding: const EdgeInsets.all(16),
       itemCount: _lowStockMedicines.length,
@@ -181,9 +185,14 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
           child: ListTile(
             leading: CircleAvatar(
               backgroundColor: Color(medicine.iconColor),
-              child: const Icon(
+              child: Icon(
                 Icons.local_pharmacy,
-                color: Colors.white,
+                color: ThemeData.estimateBrightnessForColor(
+                          Color(medicine.iconColor),
+                        ) ==
+                        Brightness.dark
+                    ? Colors.white
+                    : Colors.black87,
               ),
             ),
             title: Text(
@@ -203,8 +212,8 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
             trailing: ElevatedButton(
               onPressed: () => _showUpdateStockDialog(medicine),
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
+                backgroundColor: colorScheme.primary,
+                foregroundColor: colorScheme.onPrimary,
               ),
               child: const Text('Refill'),
             ),
@@ -217,16 +226,16 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
   StockLevel _getStockLevel(int stockCount) {
     if (stockCount <= 0) return StockLevel.outOfStock;
     if (stockCount <= 2) return StockLevel.critical;
-    if (stockCount <= 5) return StockLevel.low;
+    if (stockCount <= AppPolicy.lowStockThreshold) return StockLevel.low;
     return StockLevel.warning;
   }
 
   Widget _buildStockIndicator(StockLevel level) {
+    final colorScheme = Theme.of(context).colorScheme;
     final color = switch (level) {
-      StockLevel.outOfStock => Colors.red.shade900,
-      StockLevel.critical => Colors.red,
-      StockLevel.low => Colors.orange,
-      StockLevel.warning => Colors.yellow[700],
+      StockLevel.outOfStock || StockLevel.critical => colorScheme.error,
+      StockLevel.low => colorScheme.tertiary,
+      StockLevel.warning => colorScheme.primary,
     };
 
     final text = switch (level) {
@@ -239,9 +248,9 @@ class _RefillTrackerScreenState extends State<RefillTrackerScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: color?.withValues(alpha: 0.1),
+        color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color ?? Colors.grey),
+        border: Border.all(color: color),
       ),
       child: Text(
         text,

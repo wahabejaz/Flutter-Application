@@ -24,8 +24,9 @@ android {
     }
 
     defaultConfig {
-        // Replace this example ID with your own unique reverse-DNS application ID before release.
-        applicationId = "com.example.medicine_reminder_app"
+        applicationId = System.getenv("ANDROID_APPLICATION_ID")
+            ?.takeIf { it.isNotBlank() }
+            ?: "com.example.medicine_reminder_app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -40,6 +41,18 @@ android {
         keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
     }
     val releaseSigningConfig = if (
+        System.getenv("ANDROID_KEYSTORE_PATH")?.isNotBlank() == true &&
+        System.getenv("ANDROID_KEYSTORE_PASSWORD")?.isNotBlank() == true &&
+        System.getenv("ANDROID_KEY_ALIAS")?.isNotBlank() == true &&
+        System.getenv("ANDROID_KEY_PASSWORD")?.isNotBlank() == true
+    ) {
+        signingConfigs.create("release") {
+            storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH")!!)
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")!!
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")!!
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")!!
+        }
+    } else if (
         keystorePropertiesFile.exists() &&
         listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
             .all(keystoreProperties::containsKey)
@@ -64,6 +77,8 @@ android {
             )
             if (releaseSigningConfig != null) {
                 signingConfig = releaseSigningConfig
+            } else if (System.getenv("ANDROID_RELEASE_BUILD") == "true") {
+                throw GradleException("Release signing credentials are required for an Android release build.")
             }
         }
     }

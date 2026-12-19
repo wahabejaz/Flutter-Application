@@ -42,6 +42,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   bool _loadingContext = true;
   bool _isSending = false;
   bool _didModifySchedule = false;
+  bool _hasDataTransferConsent = false;
 
   final List<_ChatMessage> _messages = [
     const _ChatMessage(
@@ -103,6 +104,30 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
 
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
+
+    if (_aiService.isBackendConfigured && !_hasDataTransferConsent) {
+      final consent = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Send medication context to AI?'),
+          content: const Text(
+            'Your message and current medicine names, schedules, adherence, and stock will be sent to the configured AI service for a response. Do not include information you do not want processed. AI responses are informational, not medical advice.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (consent != true || !mounted) return;
+      _hasDataTransferConsent = true;
+    }
 
     if (presetText == null) _inputController.clear();
 

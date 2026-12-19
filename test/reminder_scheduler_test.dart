@@ -115,8 +115,8 @@ void main() {
     final medicineId = await _insertMedicine(database);
     final scheduleId = await _insertSchedule(database, medicineId);
 
-    expect(await scheduler.markAsTaken(scheduleId, medicineId), isTrue);
-    expect(await scheduler.markAsTaken(scheduleId, medicineId), isFalse);
+    expect(await scheduler.markAsTaken(scheduleId, medicineId, uid: 'scheduler-test-user'), isTrue);
+    expect(await scheduler.markAsTaken(scheduleId, medicineId, uid: 'scheduler-test-user'), isFalse);
 
     final medicine = await database.query(
       'medicines',
@@ -146,15 +146,15 @@ void main() {
     final medicineId = await _insertMedicine(database);
     final scheduleId = await _insertSchedule(database, medicineId);
 
-    expect(await scheduler.markAsMissed(scheduleId, medicineId), isTrue);
-    expect(await scheduler.markAsMissed(scheduleId, medicineId), isFalse);
-    expect(await scheduler.markAsTaken(scheduleId, medicineId), isFalse);
+    expect(await scheduler.markAsMissed(scheduleId, medicineId, uid: 'scheduler-test-user'), isTrue);
+    expect(await scheduler.markAsMissed(scheduleId, medicineId, uid: 'scheduler-test-user'), isFalse);
+    expect(await scheduler.markAsTaken(scheduleId, medicineId, uid: 'scheduler-test-user'), isFalse);
     expect(
-      await scheduler.markAsTaken(scheduleId, medicineId, lateDose: true),
+      await scheduler.markAsTaken(scheduleId, medicineId, uid: 'scheduler-test-user', lateDose: true),
       isTrue,
     );
     expect(
-      await scheduler.markAsTaken(scheduleId, medicineId, lateDose: true),
+      await scheduler.markAsTaken(scheduleId, medicineId, uid: 'scheduler-test-user', lateDose: true),
       isFalse,
     );
 
@@ -174,6 +174,51 @@ void main() {
     expect(history, hasLength(1));
     expect(history.single['status'], 'taken');
     expect(history.single['takenAt'], isNotNull);
+  });
+
+  test('30-minute grace boundary stays pending until time is strictly exceeded', () async {
+    final scheduledAt = DateTime.now().subtract(const Duration(minutes: 30));
+    final medicineId = await _insertMedicine(database);
+    final scheduleId = await database.insert(
+      'schedules',
+      Schedule(
+        medicineId: medicineId,
+        scheduledDate: scheduledAt,
+        scheduledTime: '09:00',
+        createdAt: scheduledAt,
+      ).toMap(),
+    );
+
+    await scheduler.markOverdueSchedulesAsMissed(
+      uid: 'scheduler-test-user',
+      nowOverride: scheduledAt.add(const Duration(minutes: 30)),
+    );
+    var row = await database.query('schedules', where: 'id = ?', whereArgs: [scheduleId]);
+    expect(row.single['status'], 'pending');
+
+    await scheduler.markOverdueSchedulesAsMissed(
+      uid: 'scheduler-test-user',
+      nowOverride: scheduledAt.add(const Duration(minutes: 30, seconds: 1)),
+    );
+    row = await database.query('schedules', where: 'id = ?', whereArgs: [scheduleId]);
+    expect(row.single['status'], 'missed');
+  });
+
+  test('scheduler refuses to transition another account dose', () async {
+    final medicineId = await _insertMedicine(database, uid: 'other-user');
+    final scheduleId = await _insertSchedule(database, medicineId);
+
+    expect(
+      await scheduler.markAsTaken(scheduleId, medicineId, uid: 'target-user'),
+      isFalse,
+    );
+    final medicine = await database.query(
+      'medicines',
+      columns: ['stockCount'],
+      where: 'id = ?',
+      whereArgs: [medicineId],
+    );
+    expect(medicine.single['stockCount'], 10);
   });
 
   test('daily occurrences do not precede start and include the end date', () {
@@ -261,30 +306,45 @@ void main() {
   test('deleting a medicine removes its schedules and history', () async {
     final medicineId = await _insertMedicine(database);
     final scheduleId = await _insertSchedule(database, medicineId);
-    await scheduler.markAsMissed(scheduleId, medicineId);
+    await scheduler.markAsMissed(scheduleId, medicineId, uid: 'scheduler-test-user');
 
-    await MedicineDAO().deleteMedicine(medicineId);
+    await MedicineDAO().deleteMedicine(medicineId, uid: 'scheduler-test-user');
 
     expect(await database.query('medicines'), isEmpty);
     expect(await database.query('schedules'), isEmpty);
     expect(await database.query('history'), isEmpty);
   });
 
+  test('medicine DAO rejects cross-account ID access and mutations', () async {
+    final targetId = await _insertMedicine(database, uid: 'target-user');
+    final otherId = await _insertMedicine(database, uid: 'other-user');
+    final dao = MedicineDAO();
+    final otherMedicine = (await dao.getAllMedicines('other-user')).single;
+
+    expect(await dao.getMedicineById(otherId, uid: 'target-user'), isNull);
+    expect(await dao.updateMedicine(otherMedicine, uid: 'target-user'), 0);
+    expect(await dao.updateStockCount(otherId, 99, uid: 'target-user'), 0);
+    expect(await dao.deleteMedicine(otherId, uid: 'target-user'), 0);
+
+    expect(await dao.getMedicineById(otherId, uid: 'other-user'), isNotNull);
+    expect(await dao.getMedicineById(targetId, uid: 'target-user'), isNotNull);
+  });
+
   test('user reset cancels all notifications and preserves other users', () async {
     final targetMedicineId = await _insertMedicine(database, uid: 'target-user');
     final otherMedicineId = await _insertMedicine(database, uid: 'other-user');
     final targetScheduleId = await _insertSchedule(database, targetMedicineId);
-    await scheduler.markAsMissed(targetScheduleId, targetMedicineId);
+    await scheduler.markAsMissed(targetScheduleId, targetMedicineId, uid: 'target-user');
     await _insertSchedule(database, otherMedicineId);
-    var notificationsCancelled = false;
+    final cancelledMedicineIds = <int>[];
 
     await UserDataService(
-      cancelAllNotifications: () async {
-        notificationsCancelled = true;
+      cancelMedicineNotifications: (medicineId) async {
+        cancelledMedicineIds.add(medicineId);
       },
     ).clearCurrentUserData('target-user');
 
-    expect(notificationsCancelled, isTrue);
+    expect(cancelledMedicineIds, [targetMedicineId]);
     expect(await database.query('medicines', where: 'uid = ?', whereArgs: ['target-user']), isEmpty);
     expect(await database.query('schedules'), hasLength(1));
     expect(await database.query('history'), isEmpty);
@@ -299,8 +359,8 @@ void main() {
     final medicineId = await _insertMedicine(database, stockCount: 1);
     final scheduleId = await _insertSchedule(database, medicineId);
 
-    expect(await scheduler.markAsTaken(scheduleId, medicineId), isTrue);
-    expect(await scheduler.markAsTaken(scheduleId, medicineId), isFalse);
+    expect(await scheduler.markAsTaken(scheduleId, medicineId, uid: 'scheduler-test-user'), isTrue);
+    expect(await scheduler.markAsTaken(scheduleId, medicineId, uid: 'scheduler-test-user'), isFalse);
 
     final medicine = await database.query(
       'medicines',

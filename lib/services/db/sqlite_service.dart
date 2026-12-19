@@ -31,7 +31,7 @@ class SQLiteService {
     // Open/create the database
     return await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -105,6 +105,7 @@ class SQLiteService {
         updatedAt TEXT
       )
     ''');
+    await _createIndexes(db);
   }
 
   /// Handle database upgrades
@@ -114,35 +115,27 @@ class SQLiteService {
       // Add uid column to medicines table
       await db.execute('ALTER TABLE medicines ADD COLUMN uid TEXT NOT NULL DEFAULT ""');
     }
-    if (oldVersion < 3) {
-      await db.execute('''
-        DELETE FROM users
-        WHERE uid IS NOT NULL
-          AND id NOT IN (
-            SELECT MIN(id) FROM users WHERE uid IS NOT NULL GROUP BY uid
-          )
-      ''');
-      await db.execute(
-        'CREATE UNIQUE INDEX IF NOT EXISTS users_uid_unique ON users(uid)',
-      );
-    }
-    if (oldVersion < 4) {
-      await db.execute('''
-        DELETE FROM history
-        WHERE id NOT IN (
-          SELECT MIN(id) FROM history GROUP BY scheduleId
-        )
-      ''');
-      await db.execute(
-        'CREATE UNIQUE INDEX IF NOT EXISTS history_schedule_unique ON history(scheduleId)',
-      );
-    }
     if (oldVersion < 5) {
       await db.execute(
         "ALTER TABLE medicines ADD COLUMN reminderWeekdays TEXT NOT NULL DEFAULT ''",
       );
     }
-    // Handle future database migrations here
+    if (oldVersion < 6) {
+      await _createIndexes(db);
+    }
+  }
+
+  Future<void> _createIndexes(DatabaseExecutor db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS medicines_uid_index ON medicines(uid)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS schedules_medicine_date_time_index '
+      'ON schedules(medicineId, scheduledDate, scheduledTime)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS history_schedule_index ON history(scheduleId)',
+    );
   }
 
   /// Close database connection

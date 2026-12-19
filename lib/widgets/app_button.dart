@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import '../config/app_colors.dart';
-
 /// Custom App Button Widget
 /// Provides consistent button styling across the app
 class AppButton extends StatelessWidget {
@@ -29,14 +27,18 @@ class AppButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final resolvedBackground = backgroundColor ?? colorScheme.primary;
+    final resolvedForeground = textColor ??
+        (backgroundColor == null ? colorScheme.onPrimary : Colors.white);
     return SizedBox(
       width: width ?? double.infinity,
       height: height ?? 50,
       child: ElevatedButton(
         onPressed: isLoading ? null : onPressed,
         style: ElevatedButton.styleFrom(
-          backgroundColor: backgroundColor ?? AppColors.primary,
-          foregroundColor: textColor ?? Colors.white,
+          backgroundColor: resolvedBackground,
+          foregroundColor: resolvedForeground,
           padding: padding ?? const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
           shape: RoundedRectangleBorder(
             borderRadius: borderRadius ?? BorderRadius.circular(12),
@@ -44,12 +46,12 @@ class AppButton extends StatelessWidget {
           elevation: 2,
         ),
         child: isLoading
-            ? const SizedBox(
+            ? SizedBox(
                 height: 20,
                 width: 20,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                  valueColor: AlwaysStoppedAnimation<Color>(resolvedForeground),
                 ),
               )
             : Text(

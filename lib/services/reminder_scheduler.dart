@@ -1,6 +1,7 @@
 import 'package:medicine_reminder_app/models/medicine_model.dart';
 import 'package:medicine_reminder_app/models/schedule_model.dart';
 import 'package:medicine_reminder_app/models/histroy_model.dart';
+import 'package:medicine_reminder_app/config/app_policy.dart';
 import 'package:medicine_reminder_app/services/db/sqlite_service.dart';
 import 'package:medicine_reminder_app/services/notification_service.dart';
 import 'package:medicine_reminder_app/services/schedule_planner.dart';
@@ -22,18 +23,26 @@ class ReminderScheduler {
       : _notificationService = notificationService ?? NotificationService();
 
   /// Schedule notifications and local schedule rows for an active medicine.
-  Future<int> scheduleMedicineReminders(Medicine medicine) async {
+  Future<int> scheduleMedicineReminders(
+    Medicine medicine, {
+    required String uid,
+  }) async {
     final medicineId = medicine.id;
     if (medicineId == null) throw ArgumentError('Medicine must have an ID');
+    if (medicine.uid != uid) {
+      throw StateError('Medicine does not belong to the authenticated account.');
+    }
 
-    await cancelMedicineReminders(medicineId);
+    await cancelMedicineReminders(medicineId, uid: uid);
     if (medicine.frequency == 'As Needed' || medicine.reminderTimes.isEmpty) {
       return 0;
     }
 
     final now = tz.TZDateTime.now(tz.local);
     final today = tz.TZDateTime(tz.local, now.year, now.month, now.day);
-    final scheduleThrough = today.add(const Duration(days: 7));
+    final scheduleThrough = medicine.frequency == 'Monthly'
+      ? today.add(const Duration(days: 366))
+      : today.add(const Duration(days: 7));
     final db = await _dbService.database;
     var scheduledCount = 0;
 
@@ -79,6 +88,53 @@ class ReminderScheduler {
       }
 
       final scheduleMode = _recurrenceFor(medicine.frequency);
+      if (medicine.frequency == 'Monthly') {
+        final monthlyOccurrences = MedicineSchedulePlanner.occurrences(
+          medicine: medicine,
+          time: time,
+          now: now,
+          through: now.add(const Duration(days: 366)),
+        ).take(AppPolicy.monthlyNotificationHorizon).toList();
+        for (var occurrenceIndex = 0;
+            occurrenceIndex < monthlyOccurrences.length;
+            occurrenceIndex++) {
+          final occurrence = monthlyOccurrences[occurrenceIndex];
+          final dateStr = occurrence.toIso8601String().split('T').first;
+          final existing = await db.query(
+            'schedules',
+            where: 'medicineId = ? AND substr(scheduledDate, 1, 10) = ? AND scheduledTime = ?',
+            whereArgs: [medicineId, dateStr, timeStr],
+            limit: 1,
+          );
+          if (existing.isEmpty) {
+            await db.insert(
+              'schedules',
+              Schedule(
+                medicineId: medicineId,
+                scheduledDate: occurrence,
+                scheduledTime: timeStr,
+                status: 'pending',
+                createdAt: now,
+              ).toMap(),
+            );
+          }
+
+          final idOffset = index * AppPolicy.monthlyNotificationHorizon + occurrenceIndex;
+          if (idOffset >= 100) {
+            throw StateError('Medicine has too many monthly reminder times for notification IDs');
+          }
+          await _notificationService.scheduleMedicineReminder(
+            id: medicineId * 100 + idOffset,
+            title: 'Medicine Reminder',
+            body: 'It\'s time to take ${medicine.name}',
+            firstFireDate: occurrence,
+            payload: 'reminder:${medicine.uid}:$medicineId:$index:Monthly:${occurrence.millisecondsSinceEpoch}:$occurrenceIndex',
+          );
+          scheduledCount++;
+        }
+        continue;
+      }
+
       final weekdays = medicine.frequency == 'Weekly'
           ? (medicine.reminderWeekdays.isEmpty
               ? [tz.TZDateTime.from(medicine.startDate, tz.local).weekday]
@@ -96,28 +152,6 @@ class ReminderScheduler {
         );
         if (firstFire == null) continue;
 
-        if (medicine.frequency == 'Monthly') {
-          final dateStr = firstFire.toIso8601String().split('T').first;
-          final existing = await db.query(
-            'schedules',
-            where: 'medicineId = ? AND substr(scheduledDate, 1, 10) = ? AND scheduledTime = ?',
-            whereArgs: [medicineId, dateStr, timeStr],
-            limit: 1,
-          );
-          if (existing.isEmpty) {
-            await db.insert(
-              'schedules',
-              Schedule(
-                medicineId: medicineId,
-                scheduledDate: firstFire,
-                scheduledTime: timeStr,
-                status: 'pending',
-                createdAt: now,
-              ).toMap(),
-            );
-          }
-        }
-
         final idOffset = medicine.frequency == 'Weekly'
             ? index * 7 + weekday - 1
             : index;
@@ -131,14 +165,14 @@ class ReminderScheduler {
             body: 'It\'s time to take ${medicine.name}',
             firstFireDate: firstFire,
             matchDateTimeComponents: scheduleMode,
-            payload: 'reminder:$medicineId:$index:${medicine.frequency}:${firstFire.millisecondsSinceEpoch}',
+            payload: 'reminder:${medicine.uid}:$medicineId:$index:${medicine.frequency}:${firstFire.millisecondsSinceEpoch}',
           );
           scheduledCount++;
         } catch (error) {
           try {
-            await cancelMedicineReminders(medicineId);
+            await _notificationService.cancelMedicineNotifications(medicineId);
           } catch (cleanupError) {
-            debugPrint('Failed to clean up partial reminder scheduling: $cleanupError');
+            debugPrint('Failed to clean up partial platform notifications: $cleanupError');
           }
           throw ReminderSchedulingException(medicine.name, error);
         }
@@ -155,15 +189,19 @@ class ReminderScheduler {
         _ => null,
       };
 
-  Future<bool> snoozeSchedule(int scheduleId, int medicineId) async {
+  Future<bool> snoozeSchedule(
+    int scheduleId,
+    int medicineId, {
+    required String uid,
+  }) async {
     final db = await _dbService.database;
     final rows = await db.rawQuery('''
       SELECT s.scheduledTime, s.status, m.name, m.reminderTimes,
              m.frequency, m.reminderWeekdays
       FROM schedules s
       INNER JOIN medicines m ON m.id = s.medicineId
-      WHERE s.id = ? AND s.medicineId = ?
-    ''', [scheduleId, medicineId]);
+      WHERE s.id = ? AND s.medicineId = ? AND m.uid = ?
+    ''', [scheduleId, medicineId, uid]);
     if (rows.isEmpty || rows.first['status'] != 'pending') return false;
 
     final row = rows.first;
@@ -201,6 +239,7 @@ class ReminderScheduler {
         reminderNotificationId: reminderNotificationId,
         scheduleId: scheduleId,
         medicineId: medicineId,
+        uid: uid,
         title: 'Medicine Reminder',
         body: 'Snoozed: it\'s time to take ${row['name']}',
       );
@@ -212,10 +251,22 @@ class ReminderScheduler {
   }
 
   /// Cancel all reminders for a medicine
-  Future<void> cancelMedicineReminders(int medicineId) async {
+  Future<void> cancelMedicineReminders(
+    int medicineId, {
+    required String uid,
+  }) async {
+    final db = await _dbService.database;
+    final owned = await db.query(
+      'medicines',
+      columns: ['id'],
+      where: 'id = ? AND uid = ?',
+      whereArgs: [medicineId, uid],
+      limit: 1,
+    );
+    if (owned.isEmpty) return;
+
     await _notificationService.cancelMedicineNotifications(medicineId);
 
-    final db = await _dbService.database;
     final pendingSchedules = await db.query(
       'schedules',
       columns: ['id', 'scheduledDate'],
@@ -239,25 +290,25 @@ class ReminderScheduler {
   }
 
   /// Check and cancel reminders for expired medicines
-  Future<void> cancelExpiredReminders() async {
+  Future<void> cancelExpiredReminders({required String uid}) async {
     final db = await _dbService.database;
     final now = tz.TZDateTime.now(tz.local);
 
     // Get all medicines that have ended
     final expiredMedicines = await db.query(
       'medicines',
-      where: 'endDate < ?',
-      whereArgs: [now.toIso8601String()],
+      where: 'uid = ? AND endDate < ?',
+      whereArgs: [uid, now.toIso8601String()],
     );
 
     for (var medicineMap in expiredMedicines) {
       final medicineId = medicineMap['id'] as int;
-      await cancelMedicineReminders(medicineId);
+      await cancelMedicineReminders(medicineId, uid: uid);
     }
   }
 
   /// Refresh schedule entries for upcoming days
-  Future<void> refreshUpcomingSchedules() async {
+  Future<void> refreshUpcomingSchedules({required String uid}) async {
     final db = await _dbService.database;
     final now = tz.TZDateTime.now(tz.local);
     final today = tz.TZDateTime(tz.local, now.year, now.month, now.day);
@@ -266,8 +317,8 @@ class ReminderScheduler {
     // Get all active medicines
     final activeMedicines = await db.query(
       'medicines',
-      where: 'endDate >= ?',
-      whereArgs: [now.toIso8601String()],
+      where: 'uid = ? AND endDate >= ?',
+      whereArgs: [uid, now.toIso8601String()],
     );
 
     for (var medicineMap in activeMedicines) {
@@ -294,7 +345,7 @@ class ReminderScheduler {
           final dateStr = occurrence.toIso8601String().split('T').first;
           final existing = await db.query(
             'schedules',
-            where: 'medicineId = ? AND date(scheduledDate) = ? AND scheduledTime = ?',
+            where: 'medicineId = ? AND substr(scheduledDate, 1, 10) = ? AND scheduledTime = ?',
             whereArgs: [medicine.id!, dateStr, timeStr],
             limit: 1,
           );
@@ -317,7 +368,7 @@ class ReminderScheduler {
 
   /// Reschedule all notifications for active medicines
   /// This should be called when the app starts to ensure notifications are active
-  Future<void> rescheduleAllNotifications() async {
+  Future<void> rescheduleAllNotifications({required String uid}) async {
     debugPrint('🔄 Rescheduling all notifications...');
 
     final db = await _dbService.database;
@@ -326,8 +377,8 @@ class ReminderScheduler {
     // Get all active medicines (not expired)
     final activeMedicines = await db.query(
       'medicines',
-      where: 'endDate >= ?',
-      whereArgs: [now.toIso8601String()],
+      where: 'uid = ? AND endDate >= ?',
+      whereArgs: [uid, now.toIso8601String()],
     );
 
     debugPrint('📋 Found ${activeMedicines.length} active medicines to reschedule');
@@ -335,7 +386,7 @@ class ReminderScheduler {
     for (var medicineMap in activeMedicines) {
       final medicine = Medicine.fromMap(medicineMap);
       debugPrint('🔄 Rescheduling for medicine: ${medicine.name}');
-      await scheduleMedicineReminders(medicine);
+      await scheduleMedicineReminders(medicine, uid: uid);
     }
 
     // Log pending notifications for debugging
@@ -356,6 +407,7 @@ class ReminderScheduler {
   Future<bool> markAsTaken(
     int scheduleId,
     int medicineId, {
+    required String uid,
     bool lateDose = false,
   }) async {
     final db = await _dbService.database;
@@ -363,11 +415,11 @@ class ReminderScheduler {
     var transitioned = false;
 
     await db.transaction((transaction) async {
-      final scheduleMaps = await transaction.query(
-        'schedules',
-        where: 'id = ? AND medicineId = ?',
-        whereArgs: [scheduleId, medicineId],
-      );
+      final scheduleMaps = await transaction.rawQuery('''
+        SELECT s.* FROM schedules s
+        INNER JOIN medicines m ON m.id = s.medicineId
+        WHERE s.id = ? AND s.medicineId = ? AND m.uid = ?
+      ''', [scheduleId, medicineId, uid]);
       if (scheduleMaps.isEmpty) return;
 
       final schedule = Schedule.fromMap(scheduleMaps.first);
@@ -399,8 +451,8 @@ class ReminderScheduler {
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
       await transaction.rawUpdate(
-        'UPDATE medicines SET stockCount = CASE WHEN stockCount > 0 THEN stockCount - 1 ELSE 0 END, updatedAt = ? WHERE id = ?',
-        [now.toIso8601String(), medicineId],
+        'UPDATE medicines SET stockCount = CASE WHEN stockCount > 0 THEN stockCount - 1 ELSE 0 END, updatedAt = ? WHERE id = ? AND uid = ?',
+        [now.toIso8601String(), medicineId, uid],
       );
       transitioned = true;
     });
@@ -408,12 +460,12 @@ class ReminderScheduler {
     if (transitioned) {
       final medicineResult = await db.query(
         'medicines',
-        where: 'id = ?',
-        whereArgs: [medicineId],
+        where: 'id = ? AND uid = ?',
+        whereArgs: [medicineId, uid],
       );
       if (medicineResult.isNotEmpty) {
         final medicine = Medicine.fromMap(medicineResult.first);
-        if (medicine.stockCount <= 5) {
+        if (medicine.stockCount <= AppPolicy.lowStockThreshold) {
           try {
             await _notificationService.scheduleNotification(
                 id: lowStockNotificationId(medicineId),
@@ -436,17 +488,21 @@ class ReminderScheduler {
   }
 
   /// Mark a schedule as missed
-  Future<bool> markAsMissed(int scheduleId, int medicineId) async {
+  Future<bool> markAsMissed(
+    int scheduleId,
+    int medicineId, {
+    required String uid,
+  }) async {
     final db = await _dbService.database;
     final now = tz.TZDateTime.now(tz.local);
     var transitioned = false;
 
     await db.transaction((transaction) async {
-      final scheduleMaps = await transaction.query(
-        'schedules',
-        where: 'id = ? AND medicineId = ? AND status = ?',
-        whereArgs: [scheduleId, medicineId, 'pending'],
-      );
+      final scheduleMaps = await transaction.rawQuery('''
+        SELECT s.* FROM schedules s
+        INNER JOIN medicines m ON m.id = s.medicineId
+        WHERE s.id = ? AND s.medicineId = ? AND s.status = ? AND m.uid = ?
+      ''', [scheduleId, medicineId, 'pending', uid]);
       if (scheduleMaps.isEmpty) return;
 
       final schedule = Schedule.fromMap(scheduleMaps.first);
@@ -479,9 +535,12 @@ class ReminderScheduler {
 
   /// Mark all overdue pending schedules as missed
   /// This should be called when the app starts to ensure missed doses are properly recorded
-  Future<void> markOverdueSchedulesAsMissed() async {
+  Future<void> markOverdueSchedulesAsMissed({
+    required String uid,
+    DateTime? nowOverride,
+  }) async {
     final db = await _dbService.database;
-    final now = tz.TZDateTime.now(tz.local);
+    final now = tz.TZDateTime.from(nowOverride ?? DateTime.now(), tz.local);
     const gracePeriod = Duration(minutes: 30);
 
     debugPrint('🔍 Checking for overdue schedules at $now');
@@ -492,8 +551,8 @@ class ReminderScheduler {
       SELECT s.*, m.uid
       FROM schedules s
       INNER JOIN medicines m ON s.medicineId = m.id
-      WHERE s.status = 'pending'
-    ''');
+      WHERE s.status = 'pending' AND m.uid = ?
+    ''', [uid]);
 
     debugPrint('📋 Found ${pendingSchedules.length} pending schedules');
 
@@ -514,7 +573,7 @@ class ReminderScheduler {
       if (now.isAfter(scheduledDateTime.add(gracePeriod))) {
         debugPrint('❌ Marking schedule $scheduleId as missed (overdue)');
         final medicineId = scheduleMap['medicineId'] as int;
-        await markAsMissed(scheduleId, medicineId);
+        await markAsMissed(scheduleId, medicineId, uid: uid);
       } else {
         debugPrint('✅ Schedule $scheduleId is still within grace period');
       }
