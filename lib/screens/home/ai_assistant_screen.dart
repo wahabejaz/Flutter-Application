@@ -6,6 +6,7 @@ import '../../services/ai_agent_service.dart';
 import '../../services/ai_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/reminder_scheduler.dart';
+import '../../widgets/ai_config_dialog.dart';
 
 /// Chat message model for [AiAssistantScreen].
 class _ChatMessage {
@@ -105,7 +106,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
-    if (_aiService.isBackendConfigured && !_hasDataTransferConsent) {
+    if (_aiService.isAiConfigured && !_hasDataTransferConsent) {
       final consent = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
@@ -220,6 +221,11 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         appBar: AppBar(
           title: const Text('AI Medication Assistant'),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.key_outlined),
+              tooltip: 'Configure AI',
+              onPressed: () => showAiConfigDialog(context),
+            ),
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh schedule data',

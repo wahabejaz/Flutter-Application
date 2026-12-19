@@ -8,10 +8,12 @@ import 'package:provider/provider.dart';
 import '../../config/app_policy.dart';
 import '../../models/scanned_prescription_model.dart';
 import '../../services/ai_agent_service.dart';
+import '../../services/ai_config_service.dart';
 import '../../services/ai_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/reminder_scheduler.dart';
 import '../../utils/form_validators.dart';
+import '../../widgets/ai_config_dialog.dart';
 
 /// AI Prescription Scanner Screen.
 ///
@@ -114,6 +116,12 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
 
   Future<void> _analyzePrescription() async {
     if (_imageBytes == null || _isAnalyzing) return;
+    if (!_aiService.isAiConfigured) {
+      setState(() {
+        _errorMessage = AiConfigService.backendConfigurationHint;
+      });
+      return;
+    }
     final consent = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -460,13 +468,29 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
     priceCtrl.dispose();
   }
 
+  Future<void> _openAiConfig() async {
+    final updated = await showAiConfigDialog(context);
+    if (updated && mounted) {
+      setState(() => _errorMessage = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final result = _scanResult;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('AI Prescription Scanner')),
+      appBar: AppBar(
+        title: const Text('AI Prescription Scanner'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.key_outlined),
+            tooltip: 'Configure AI',
+            onPressed: _openAiConfig,
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -548,9 +572,26 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
               color: colorScheme.errorContainer,
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text(
-                  _errorMessage!,
-                  style: TextStyle(color: colorScheme.onErrorContainer),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _errorMessage!,
+                      style: TextStyle(color: colorScheme.onErrorContainer),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: _openAiConfig,
+                        style: TextButton.styleFrom(
+                          foregroundColor: colorScheme.onErrorContainer,
+                        ),
+                        icon: const Icon(Icons.key_outlined),
+                        label: const Text('Configure AI'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),

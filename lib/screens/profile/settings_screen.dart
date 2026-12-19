@@ -5,6 +5,7 @@ import '../../services/ai_config_service.dart';
 import '../../services/theme_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/user_data_service.dart';
+import '../../widgets/ai_config_dialog.dart';
 
 /// Settings Screen
 /// Allows users to configure app settings like theme mode
@@ -217,13 +218,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ListTile(
                         leading: Icon(Icons.key_outlined, color: colorScheme.primary),
                         title: const Text('AI Service'),
-                        subtitle: Text(
-                          AiConfigService().isBackendConfigured
-                              ? 'Secure backend endpoint configured'
-                              : 'AI backend not configured',
-                        ),
-                        trailing: const Icon(Icons.info_outline),
-                        onTap: _showAiBackendInfo,
+                        subtitle: Text(AiConfigService().statusSummary),
+                        trailing: const Icon(Icons.tune),
+                        onTap: () async {
+                          final updated = await showAiConfigDialog(context);
+                          if (updated && mounted) setState(() {});
+                        },
                       ),
                       const Divider(),
                       ListTile(
@@ -304,26 +304,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
       },
-    );
-  }
-
-  void _showAiBackendInfo() {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('AI Service'),
-        content: Text(
-          AiConfigService().isBackendConfigured
-              ? 'AI requests use the authenticated service endpoint configured for this app. Provider credentials are not stored on this device.'
-              : AiConfigService.backendConfigurationHint,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
     );
   }
 }

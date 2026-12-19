@@ -348,16 +348,187 @@ void main() {
     });
   });
 
-  test('startup removes legacy client-side AI provider key preferences', () async {
+  test('AiConfigService loads, saves, and clears custom AI configuration', () async {
     SharedPreferences.setMockInitialValues({
-      'custom_openrouter_api_key': 'legacy-secret-value',
-      'custom_gemini_api_key': 'legacy-secret-value',
+      'custom_openrouter_api_key': 'sk-or-test-key',
+      'custom_gemini_api_key': 'AIza-test-key',
+      'custom_ai_backend_url': 'https://proxy.example.test',
     });
-    await AiConfigService().initialize();
-    final preferences = await SharedPreferences.getInstance();
+    final config = AiConfigService();
+    addTearDown(config.resetCacheForTest);
 
+    await config.initialize();
+    expect(config.openRouterApiKey, 'sk-or-test-key');
+    expect(config.geminiApiKey, 'AIza-test-key');
+    expect(config.effectiveBackendUrl, 'https://proxy.example.test');
+    expect(config.isBackendConfigured, isTrue);
+    expect(config.isAiConfigured, isTrue);
+
+    await config.saveConfiguration(
+      backendUrl: '',
+      openRouterKey: 'sk-or-updated',
+      geminiKey: '',
+    );
+    expect(config.effectiveBackendUrl, isEmpty);
+    expect(config.isBackendConfigured, isFalse);
+    expect(config.openRouterApiKey, 'sk-or-updated');
+    expect(config.geminiApiKey, isNull);
+    expect(config.hasDirectProviderKey, isTrue);
+
+    await config.clearCustomConfiguration();
+    final preferences = await SharedPreferences.getInstance();
     expect(preferences.containsKey('custom_openrouter_api_key'), isFalse);
     expect(preferences.containsKey('custom_gemini_api_key'), isFalse);
+    expect(preferences.containsKey('custom_ai_backend_url'), isFalse);
+    expect(config.openRouterApiKey, isNull);
+    expect(config.geminiApiKey, isNull);
+    expect(config.effectiveBackendUrl, isEmpty);
+  });
+
+  test('analyzePrescriptionImage works directly with OpenRouter key', () async {
+    final mockClient = MockClient((request) async {
+      expect(request.url.host, 'openrouter.ai');
+      expect(request.url.path, '/api/v1/chat/completions');
+      expect(request.headers['authorization'], 'Bearer sk-or-test');
+      return http.Response(
+        jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'content': jsonEncode({
+                  'summary': 'Panadol strip',
+                  'notes': '',
+                  'medicines': [
+                    {
+                      'name': 'Panadol 500mg',
+                      'dosage': '500mg',
+                      'frequency': 'Unknown',
+                      'reminderTimes': [],
+                      'reminderWeekdays': [],
+                      'durationDays': null,
+                      'quantity': null,
+                      'notes': 'Paracetamol tablets',
+                      'estimatedPricePkr': 0,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    final ai = AIService(
+      openRouterApiKey: 'sk-or-test',
+      client: mockClient,
+    );
+    final result = await ai.analyzePrescriptionImage(Uint8List.fromList([1, 2, 3]));
+    expect(result.medicines, hasLength(1));
+    expect(result.medicines.single.name, 'Panadol 500mg');
+    expect(result.medicines.single.dosage, '500mg');
+    expect(result.medicines.single.frequency, 'Unknown');
+  });
+
+  test('analyzePrescriptionImage falls back to Gemini Vision when OpenRouter fails', () async {
+    final requestedHosts = <String>[];
+    final mockClient = MockClient((request) async {
+      requestedHosts.add(request.url.host);
+      if (request.url.host == 'openrouter.ai') {
+        return http.Response('{"error": {"message": "down"}}', 503);
+      }
+      expect(request.url.host, 'generativelanguage.googleapis.com');
+      expect(request.headers['x-goog-api-key'], 'AIza-test');
+      return http.Response(
+        jsonEncode({
+          'candidates': [
+            {
+              'content': {
+                'parts': [
+                  {
+                    'text': jsonEncode({
+                      'summary': 'Detected from packaging',
+                      'notes': '',
+                      'medicines': [
+                        {
+                          'name': 'Panadol',
+                          'dosage': '500mg',
+                          'frequency': 'Unknown',
+                          'reminderTimes': [],
+                          'durationDays': null,
+                          'quantity': null,
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    final ai = AIService(
+      openRouterApiKey: 'sk-or-test',
+      geminiApiKey: 'AIza-test',
+      client: mockClient,
+    );
+    final result = await ai.analyzePrescriptionImage(Uint8List.fromList([1, 2, 3]));
+    expect(requestedHosts, contains('openrouter.ai'));
+    expect(requestedHosts, contains('generativelanguage.googleapis.com'));
+    expect(result.medicines.single.name, 'Panadol');
+  });
+
+  test('chatWithAssistant works directly with OpenRouter key and parses action', () async {
+    final mockClient = MockClient((request) async {
+      expect(request.url.host, 'openrouter.ai');
+      expect(request.headers['authorization'], 'Bearer sk-or-test');
+      return http.Response(
+        jsonEncode({
+          'choices': [
+            {
+              'message': {
+                'content': 'Marking Panadol taken now.\n[ACTION: {"type": "mark_dose_taken", "scheduleId": 7, "medicineName": "Panadol"}]',
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    final ai = AIService(
+      openRouterApiKey: 'sk-or-test',
+      client: mockClient,
+    );
+    const ctx = AiAppContext(
+      medicines: [],
+      todayDoses: [
+        TodayDoseInfo(
+          scheduleId: 7,
+          medicineId: 1,
+          medicineName: 'Panadol',
+          dosage: '500mg',
+          scheduledTime: '20:00',
+          status: 'pending',
+        ),
+      ],
+      taken7Days: 0,
+      total7Days: 1,
+      streakDays: 0,
+    );
+    final response = await ai.chatWithAssistant(
+      userMessage: 'I took my Panadol',
+      appContext: ctx,
+    );
+    expect(response.usedFallback, isFalse);
+    expect(response.reply, 'Marking Panadol taken now.');
+    expect(response.action?.type, 'mark_dose_taken');
+    expect(response.action?.scheduleId, 7);
+    expect(response.action?.medicineName, 'Panadol');
   });
 
   test('backend provider errors are reported without exposing response bodies', () async {
