@@ -90,3 +90,27 @@ android/app/google-services.json
 # Environment variables
 # =========================
 .env
+backend/.env
+backend/db.sqlite3
+
+# Python / Django Backend
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Backend environment and databases
+backend/.env
+backend/.env.*
+!backend/.env.example
+!backend/.env.proxy.example
+backend/db.sqlite3
+backend/*.sqlite3
+
+# Firebase credentials
+*service-account*.json
+firebase-adminsdk*.json

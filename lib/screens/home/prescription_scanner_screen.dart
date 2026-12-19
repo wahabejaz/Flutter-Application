@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../../config/app_policy.dart';
 import '../../models/scanned_prescription_model.dart';
 import '../../services/ai_agent_service.dart';
 import '../../services/ai_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/reminder_scheduler.dart';
+import '../../utils/form_validators.dart';
 
 /// AI Prescription Scanner Screen.
 ///
@@ -25,6 +27,16 @@ class PrescriptionScannerScreen extends StatefulWidget {
 }
 
 class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
+  static const List<String> _weekdayLabels = [
+    'Mon',
+    'Tue',
+    'Wed',
+    'Thu',
+    'Fri',
+    'Sat',
+    'Sun',
+  ];
+
   final ImagePicker _picker = ImagePicker();
   final AIService _aiService = AIService();
 
@@ -42,11 +54,45 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
         maxWidth: 1600,
         imageQuality: 85,
       );
-      if (file == null) return;
+      if (file == null || !mounted) return;
 
+      final fileName = file.name.isNotEmpty ? file.name : file.path;
+      final lower = fileName.toLowerCase();
+      final mime = switch (lower) {
+        _ when lower.endsWith('.png') => 'image/png',
+        _ when lower.endsWith('.jpg') || lower.endsWith('.jpeg') =>
+          'image/jpeg',
+        _ when lower.endsWith('.webp') => 'image/webp',
+        _ => null,
+      };
+      if (mime == null) {
+        setState(() {
+          _imageBytes = null;
+          _scanResult = null;
+          _errorMessage = 'Choose a JPEG, PNG, or WebP prescription image.';
+        });
+        return;
+      }
+      final fileLength = await file.length();
+      if (!mounted) return;
+      if (fileLength > AIService.maxPrescriptionImageBytes) {
+        setState(() {
+          _imageBytes = null;
+          _scanResult = null;
+          _errorMessage = 'Choose an image smaller than 6 MB.';
+        });
+        return;
+      }
       final bytes = await file.readAsBytes();
-      final lower = file.path.toLowerCase();
-      final mime = lower.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      if (!mounted) return;
+      if (bytes.isEmpty) {
+        setState(() {
+          _imageBytes = null;
+          _scanResult = null;
+          _errorMessage = 'The selected image is empty. Choose another image.';
+        });
+        return;
+      }
 
       setState(() {
         _imageBytes = bytes;
@@ -56,13 +102,38 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
       });
     } catch (e) {
       if (mounted) {
-        setState(() => _errorMessage = 'Could not load image: $e');
+        setState(() {
+          _imageBytes = null;
+          _scanResult = null;
+          _errorMessage =
+              'Could not load the image. Check permissions and try again.';
+        });
       }
     }
   }
 
   Future<void> _analyzePrescription() async {
     if (_imageBytes == null || _isAnalyzing) return;
+    final consent = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Send prescription image to AI?'),
+        content: const Text(
+          'The selected image will be sent to the configured AI service for text extraction. It may contain personal health information. Review the extracted medicines against the original prescription before using them.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Send image'),
+          ),
+        ],
+      ),
+    );
+    if (consent != true || !mounted) return;
     setState(() {
       _isAnalyzing = true;
       _errorMessage = null;
@@ -78,14 +149,17 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
         _scanResult = result;
         _isAnalyzing = false;
         if (result.medicines.isEmpty) {
-          _errorMessage = 'No medicines were detected in this image. Try a clearer photo.';
+          _errorMessage =
+              'No medicines were detected in this image. Try a clearer photo.';
         }
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isAnalyzing = false;
-        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+        _errorMessage = e is FormatException
+            ? 'The AI response could not be read. Try a clearer prescription image.'
+            : e.toString().replaceFirst('Exception: ', '');
       });
     }
   }
@@ -103,9 +177,62 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
       return;
     }
 
+    final selectedItems = result.medicines.where(
+      (medicine) => medicine.selected,
+    );
+    final hasUnconfirmedDetails = selectedItems.any(
+      (medicine) =>
+          medicine.name.trim().isEmpty ||
+          medicine.dosage.trim().isEmpty ||
+          medicine.frequency == 'Unknown' ||
+          medicine.durationDays == null ||
+          medicine.quantity == null ||
+          (medicine.frequency == 'Weekly' &&
+              medicine.reminderWeekdays.isEmpty) ||
+          (medicine.frequency != 'As Needed' && medicine.reminderTimes.isEmpty),
+    );
+    if (hasUnconfirmedDetails) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Edit each selected medicine and confirm its missing details first.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final selectedNames = result.medicines
+        .where((medicine) => medicine.selected)
+        .map((medicine) => medicine.name)
+        .join(', ');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Confirm medicines'),
+        content: Text(
+          'Add $selectedCount selected medicine(s) to your schedule: $selectedNames? Verify every name, dosage, frequency, time, duration, and quantity against the original prescription. AI output is not medical advice.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Review again'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Add medicines'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     setState(() => _isSaving = true);
     try {
-      final notificationService = Provider.of<NotificationService>(context, listen: false);
+      final notificationService = Provider.of<NotificationService>(
+        context,
+        listen: false,
+      );
       final agentService = AiAgentService(
         scheduler: ReminderScheduler(notificationService: notificationService),
       );
@@ -122,81 +249,215 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to save medicines: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to save medicines: $e')));
     }
   }
 
   Future<void> _editMedicineItem(ScannedMedicineItem item) async {
     final nameCtrl = TextEditingController(text: item.name);
     final dosageCtrl = TextEditingController(text: item.dosage);
-    final timesCtrl = TextEditingController(text: item.reminderTimes.join(', '));
+    final timesCtrl = TextEditingController(
+      text: item.reminderTimes.join(', '),
+    );
+    final durationCtrl = TextEditingController(
+      text: item.durationDays?.toString() ?? '',
+    );
+    final quantityCtrl = TextEditingController(
+      text: item.quantity?.toString() ?? '',
+    );
+    final notesCtrl = TextEditingController(text: item.notes);
     final priceCtrl = TextEditingController(
       text: item.estimatedPricePkr.toStringAsFixed(0),
     );
+    String? frequency =
+        const {
+          'Daily',
+          'Weekly',
+          'Monthly',
+          'As Needed',
+        }.contains(item.frequency)
+        ? item.frequency
+        : null;
+    final weekdays = List<int>.from(item.reminderWeekdays);
 
     final updated = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Edit Scanned Medicine'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Medicine Name'),
-              ),
-              TextField(
-                controller: dosageCtrl,
-                decoration: const InputDecoration(labelText: 'Dosage'),
-              ),
-              TextField(
-                controller: timesCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Reminder Times (HH:mm, comma-separated)',
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Review Scanned Medicine'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Medicine Name'),
                 ),
-              ),
-              TextField(
-                controller: priceCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Estimated Price (PKR)'),
-              ),
-            ],
+                TextField(
+                  controller: dosageCtrl,
+                  decoration: const InputDecoration(labelText: 'Dosage'),
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: frequency,
+                  decoration: const InputDecoration(labelText: 'Frequency'),
+                  items: const [
+                    DropdownMenuItem(value: 'Daily', child: Text('Daily')),
+                    DropdownMenuItem(value: 'Weekly', child: Text('Weekly')),
+                    DropdownMenuItem(value: 'Monthly', child: Text('Monthly')),
+                    DropdownMenuItem(
+                      value: 'As Needed',
+                      child: Text('As Needed'),
+                    ),
+                  ],
+                  onChanged: (value) => setDialogState(() => frequency = value),
+                ),
+                if (frequency == 'Weekly') ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Reminder Days',
+                      style: Theme.of(dialogContext).textTheme.labelLarge,
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 4,
+                    children: _weekdayLabels.indexed.map((entry) {
+                      final weekday = entry.$1 + 1;
+                      return FilterChip(
+                        label: Text(entry.$2),
+                        selected: weekdays.contains(weekday),
+                        onSelected: (selected) {
+                          setDialogState(() {
+                            if (selected) {
+                              weekdays.add(weekday);
+                            } else {
+                              weekdays.remove(weekday);
+                            }
+                            weekdays.sort();
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+                TextField(
+                  controller: timesCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Reminder Times (HH:mm, comma-separated)',
+                    helperText: 'Leave blank only for As Needed medicines.',
+                  ),
+                ),
+                TextField(
+                  controller: durationCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Duration (days)',
+                  ),
+                ),
+                TextField(
+                  controller: quantityCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Starting quantity in stock',
+                  ),
+                ),
+                TextField(
+                  controller: notesCtrl,
+                  decoration: const InputDecoration(labelText: 'Notes'),
+                ),
+                TextField(
+                  controller: priceCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Estimated Price (PKR)',
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final parsedDuration = int.tryParse(durationCtrl.text.trim());
+                final parsedQuantity = int.tryParse(quantityCtrl.text.trim());
+                final parsedPrice = double.tryParse(priceCtrl.text.trim());
+                final enteredTimes = timesCtrl.text.trim();
+                final parsedTimes =
+                    frequency == 'As Needed' && enteredTimes.isEmpty
+                    ? <String>[]
+                    : AppValidators.parseReminderTimes(enteredTimes);
+                final validTimes =
+                    parsedTimes != null &&
+                    (frequency == 'As Needed' ||
+                        (parsedTimes.isNotEmpty &&
+                            parsedTimes.length <= AppPolicy.maxReminderTimes));
+
+                if (nameCtrl.text.trim().isEmpty ||
+                    dosageCtrl.text.trim().isEmpty ||
+                    frequency == null ||
+                    (frequency == 'Weekly' && weekdays.isEmpty) ||
+                    parsedDuration == null ||
+                    parsedDuration < 1 ||
+                    parsedDuration > 365 ||
+                    parsedQuantity == null ||
+                    parsedQuantity < 0 ||
+                    parsedQuantity > 500 ||
+                    parsedPrice == null ||
+                    parsedPrice < 0 ||
+                    !validTimes) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Confirm the name, dosage, frequency, duration, quantity, price, and valid schedule.',
+                      ),
+                    ),
+                  );
+                  return;
+                }
+                Navigator.pop(dialogContext, true);
+              },
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
 
     if (updated == true && mounted) {
       setState(() {
-        item.name = nameCtrl.text.trim().isEmpty ? item.name : nameCtrl.text.trim();
-        item.dosage = dosageCtrl.text.trim().isEmpty ? item.dosage : dosageCtrl.text.trim();
-        final parsedTimes = timesCtrl.text
-            .split(',')
-            .map((t) => t.trim())
-            .where((t) => RegExp(r'^\d{1,2}:\d{2}$').hasMatch(t))
-            .map((t) {
-              final p = t.split(':');
-              return '${p[0].padLeft(2, '0')}:${p[1].padLeft(2, '0')}';
-            })
-            .toList();
-        if (parsedTimes.isNotEmpty) item.reminderTimes = parsedTimes;
-        item.estimatedPricePkr =
-            double.tryParse(priceCtrl.text.trim()) ?? item.estimatedPricePkr;
+        item.name = nameCtrl.text.trim();
+        item.dosage = dosageCtrl.text.trim();
+        item.frequency = frequency!;
+        item.reminderWeekdays = frequency == 'Weekly'
+            ? List<int>.from(weekdays)
+            : [];
+        final parsedTimes = AppValidators.parseReminderTimes(timesCtrl.text);
+        item.reminderTimes =
+            frequency == 'As Needed' && timesCtrl.text.trim().isEmpty
+            ? []
+            : parsedTimes!;
+        item.durationDays = int.parse(durationCtrl.text.trim());
+        item.quantity = int.parse(quantityCtrl.text.trim());
+        item.notes = notesCtrl.text.trim();
+        item.estimatedPricePkr = double.parse(priceCtrl.text.trim());
       });
     }
+    nameCtrl.dispose();
+    dosageCtrl.dispose();
+    timesCtrl.dispose();
+    durationCtrl.dispose();
+    quantityCtrl.dispose();
+    notesCtrl.dispose();
+    priceCtrl.dispose();
   }
 
   @override
@@ -205,9 +466,7 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
     final result = _scanResult;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('AI Prescription Scanner'),
-      ),
+      appBar: AppBar(title: const Text('AI Prescription Scanner')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -313,13 +572,13 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
                       children: [
                         Text(
                           'Estimated Total (PKR)',
-                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                color: colorScheme.onPrimaryContainer,
-                              ),
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(color: colorScheme.onPrimaryContainer),
                         ),
                         Text(
                           'Rs. ${result.selectedEstimatedPkr.toStringAsFixed(0)}',
-                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(
                                 fontWeight: FontWeight.bold,
                                 color: colorScheme.onPrimaryContainer,
                               ),
@@ -331,16 +590,18 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
                       Text(
                         result.summary,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colorScheme.onPrimaryContainer,
-                            ),
+                          color: colorScheme.onPrimaryContainer,
+                        ),
                       ),
                     ],
                     const SizedBox(height: 6),
                     Text(
                       'Prices are approximate Pakistani retail estimates. Verify with a licensed pharmacy.',
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: colorScheme.onPrimaryContainer.withValues(alpha: 0.8),
-                          ),
+                        color: colorScheme.onPrimaryContainer.withValues(
+                          alpha: 0.8,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -360,12 +621,17 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
                 margin: const EdgeInsets.only(bottom: 10),
                 child: CheckboxListTile(
                   value: item.selected,
-                  onChanged: (val) => setState(() => item.selected = val ?? true),
+                  onChanged: _isSaving
+                      ? null
+                      : (val) =>
+                            setState(() => item.selected = val ?? true),
                   title: Row(
                     children: [
                       Expanded(
                         child: Text(
-                          item.name,
+                          item.name.isEmpty
+                              ? 'Medicine name needs confirmation'
+                              : item.name,
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -394,16 +660,21 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${item.dosage} • ${item.frequency} (${item.durationDays} days)'),
                         Text(
-                          'Times: ${item.reminderTimes.isEmpty ? "As needed" : item.reminderTimes.join(", ")} • Qty: ${item.quantity}',
+                          '${item.dosage.isEmpty ? "Dosage needs confirmation" : item.dosage} • '
+                          '${item.frequency == "Unknown" ? "Frequency needs confirmation" : item.frequency}'
+                          '${item.frequency == "Weekly" ? " (${item.reminderWeekdays.isEmpty ? "days need confirmation" : item.reminderWeekdays.map((day) => _weekdayLabels[day - 1]).join(", ")})" : ""} • '
+                          '${item.durationDays == null ? "Duration needs confirmation" : "${item.durationDays} days"}',
+                        ),
+                        Text(
+                          'Times: ${item.reminderTimes.isEmpty ? (item.frequency == "As Needed" ? "As needed" : "Needs confirmation") : item.reminderTimes.join(", ")} • '
+                          'Qty: ${item.quantity ?? "Needs confirmation"}',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                         Text(
                           item.priceUnitLabel,
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -411,7 +682,7 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
                   secondary: IconButton(
                     icon: const Icon(Icons.edit_outlined),
                     tooltip: 'Edit',
-                    onPressed: () => _editMedicineItem(item),
+                    onPressed: _isSaving ? null : () => _editMedicineItem(item),
                   ),
                 ),
               ),
@@ -427,7 +698,9 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
                     )
                   : const Icon(Icons.calendar_today),
               label: Text(
-                _isSaving ? 'Adding to Schedule...' : 'Add Selected to Schedule',
+                _isSaving
+                    ? 'Adding to Schedule...'
+                    : 'Add Selected to Schedule',
               ),
             ),
             const SizedBox(height: 24),

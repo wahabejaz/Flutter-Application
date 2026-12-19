@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:provider/provider.dart';
 import '../../models/medicine_model.dart';
 import '../../services/db/medicine_dao.dart';
 import '../../services/ai_service.dart';
 import '../../services/reminder_scheduler.dart';
 import '../../services/notification_service.dart';
-import '../../config/app_colors.dart';
 
 class MedicineDetailScreen extends StatefulWidget {
   final int medicineId;
@@ -36,7 +36,12 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
 
   Future<void> _loadMedicine() async {
     try {
-      final medicine = await _medicineDAO.getMedicineById(widget.medicineId);
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) {
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+      final medicine = await _medicineDAO.getMedicineById(widget.medicineId, uid: uid);
       if (mounted) {
         setState(() {
           _medicine = medicine;
@@ -71,7 +76,7 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
             style: TextButton.styleFrom(
-              foregroundColor: AppColors.red,
+              foregroundColor: Theme.of(context).colorScheme.error,
             ),
             child: const Text('Delete'),
           ),
@@ -88,17 +93,19 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
     setState(() => _isLoading = true);
 
     try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null || _medicine == null) return;
       // Cancel all notifications for this medicine
-      await _scheduler.cancelMedicineReminders(_medicine!.id!);
+      await _scheduler.cancelMedicineReminders(_medicine!.id!, uid: uid);
 
       // Delete the medicine from database
-      await _medicineDAO.deleteMedicine(_medicine!.id!);
+      final deleted = await _medicineDAO.deleteMedicine(_medicine!.id!, uid: uid);
+      if (deleted != 1) throw StateError('Medicine is no longer available to this account.');
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Medicine deleted successfully'),
-            backgroundColor: AppColors.green,
           ),
         );
         Navigator.of(context).pop('deleted'); // Return 'deleted' to indicate deletion
@@ -108,7 +115,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Failed to delete medicine: $e'),
-            backgroundColor: AppColors.red,
           ),
         );
       }
@@ -121,11 +127,34 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
 
   Future<void> _showAIExplanation() async {
     if (_medicine == null) return;
+    _aiService ??= AIService();
+    final colorScheme = Theme.of(context).colorScheme;
+    if (_aiService!.isBackendConfigured) {
+      final consent = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Send medicine details to AI?'),
+          content: const Text(
+            'The medicine name, dosage, and frequency will be sent to the configured AI service. The response is informational only and is not medical advice.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (consent != true || !mounted) return;
+    }
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -147,7 +176,7 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                       Icon(
                         Icons.smart_toy_outlined,
                         size: 24,
-                        color: AppColors.primary,
+                        color: colorScheme.primary,
                       ),
                       const SizedBox(width: 12),
                       Text(
@@ -155,7 +184,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                         style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
-                          color: AppColors.textPrimary,
                         ),
                       ),
                     ],
@@ -166,7 +194,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -176,9 +203,9 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const CircularProgressIndicator(
+                            CircularProgressIndicator(
                               valueColor: AlwaysStoppedAnimation<Color>(
-                                Color(0xFF00BFA5),
+                                colorScheme.primary,
                               ),
                             ),
                             const SizedBox(height: 16),
@@ -186,7 +213,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                               'Generating explanation...',
                               style: TextStyle(
                                 fontSize: 14,
-                                color: AppColors.textSecondary,
                               ),
                             ),
                           ],
@@ -201,7 +227,7 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                             Icon(
                               Icons.error_outline,
                               size: 48,
-                              color: Colors.red.shade400,
+                              color: colorScheme.error,
                             ),
                             const SizedBox(height: 12),
                             Text(
@@ -209,7 +235,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -218,7 +243,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 14,
-                                color: AppColors.textSecondary,
                               ),
                             ),
                           ],
@@ -233,7 +257,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                           style: const TextStyle(
                             fontSize: 16,
                             height: 1.6,
-                            color: AppColors.textPrimary,
                           ),
                         ),
                       ),
@@ -242,15 +265,15 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Colors.amber.shade50,
+                      color: colorScheme.secondaryContainer,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.amber.shade200),
+                      border: Border.all(color: colorScheme.outlineVariant),
                     ),
                     child: Row(
                       children: [
                         Icon(
                           Icons.info_outline,
-                          color: Colors.amber.shade700,
+                          color: colorScheme.onSecondaryContainer,
                           size: 20,
                         ),
                         const SizedBox(width: 8),
@@ -259,7 +282,7 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                             'This information is AI-generated and for general awareness only. Not medical advice.',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Colors.amber.shade800,
+                              color: colorScheme.onSecondaryContainer,
                               fontStyle: FontStyle.italic,
                             ),
                           ),
@@ -273,8 +296,8 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                     child: ElevatedButton(
                       onPressed: () => Navigator.of(context).pop(),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
+                        backgroundColor: colorScheme.primary,
+                        foregroundColor: colorScheme.onPrimary,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8),
@@ -310,6 +333,7 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     if (_isLoading) {
       return Scaffold(
         appBar: AppBar(
@@ -335,17 +359,9 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Medicine Details'),
-        backgroundColor: Colors.white,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: AppColors.textPrimary),
-        titleTextStyle: const TextStyle(
-          color: AppColors.textPrimary,
-          fontSize: 20,
-          fontWeight: FontWeight.bold,
-        ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.delete_outline, color: AppColors.red),
+            icon: Icon(Icons.delete_outline, color: colorScheme.error),
             onPressed: _isLoading ? null : _showDeleteConfirmation,
             tooltip: 'Delete Medicine',
           ),
@@ -373,7 +389,7 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: colorScheme.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [
                   BoxShadow(
@@ -392,9 +408,14 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                       color: Color(_medicine!.iconColor),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.medication,
-                      color: Colors.white,
+                      color: ThemeData.estimateBrightnessForColor(
+                                Color(_medicine!.iconColor),
+                              ) ==
+                              Brightness.dark
+                          ? Colors.white
+                          : Colors.black87,
                       size: 30,
                     ),
                   ),
@@ -408,7 +429,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                           style: const TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.bold,
-                            color: AppColors.textPrimary,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -416,7 +436,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                           _medicine!.dosage,
                           style: TextStyle(
                             fontSize: 16,
-                            color: AppColors.textSecondary,
                           ),
                         ),
                       ],
@@ -464,7 +483,7 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: colorScheme.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(12),
                 boxShadow: [
                   BoxShadow(
@@ -482,7 +501,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -493,8 +511,8 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
                       icon: const Icon(Icons.smart_toy_outlined),
                       label: const Text('What is this medicine for?'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
+                        backgroundColor: colorScheme.primary,
+                        foregroundColor: colorScheme.onPrimary,
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8),
@@ -516,7 +534,7 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
@@ -534,7 +552,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w500,
-              color: AppColors.textSecondary,
             ),
           ),
           const SizedBox(height: 8),
@@ -542,7 +559,6 @@ class _MedicineDetailScreenState extends State<MedicineDetailScreen> {
             value,
             style: const TextStyle(
               fontSize: 16,
-              color: AppColors.textPrimary,
             ),
           ),
         ],

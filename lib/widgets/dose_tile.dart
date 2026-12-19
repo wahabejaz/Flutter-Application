@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../config/app_policy.dart';
 
 import '../config/app_theme.dart';
 import 'next_dose_card.dart';
@@ -45,7 +46,7 @@ class DoseTile extends StatelessWidget {
         colors.missedIconBackground,
       ),
     };
-    final lowStock = stockCount <= 5;
+    final lowStock = stockCount <= AppPolicy.lowStockThreshold;
     final tile = Card(
       color: colors.doseSurface,
       elevation: 3,
@@ -190,7 +191,10 @@ class DoseTile extends StatelessWidget {
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: AppSpacing.lg),
         color: AppStatusColors.taken(context),
-        child: const Icon(Icons.check, color: Colors.white),
+        child: Icon(
+          Icons.check,
+          color: AppStatusColors.onTaken(context),
+        ),
       ),
       confirmDismiss: (_) async {
         onTaken!();

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../routes/app_routes.dart';
-import '../../config/app_colors.dart';
 import '../../services/auth_service.dart';
+import '../../utils/form_validators.dart';
 
 /// Sign In Screen
 /// Allows users to sign in with email/password or Google
@@ -112,8 +112,8 @@ class _SignInScreenState extends State<SignInScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: AppColors.background,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
@@ -129,24 +129,24 @@ class _SignInScreenState extends State<SignInScreen> {
                     width: 80,
                     height: 80,
                     decoration: BoxDecoration(
-                      color: AppColors.primary,
+                      color: colorScheme.primary,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.medication,
                       size: 40,
-                      color: Colors.white,
+                      color: colorScheme.onPrimary,
                     ),
                   ),
                 ),
                 const SizedBox(height: 32),
                 // Title
-                const Text(
+                Text(
                   'Welcome Back',
                   style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.bold,
-                    color: AppColors.textPrimary,
+                    color: colorScheme.onSurface,
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -155,7 +155,7 @@ class _SignInScreenState extends State<SignInScreen> {
                   'Login to continue',
                   style: TextStyle(
                     fontSize: 16,
-                    color: AppColors.textSecondary,
+                    color: colorScheme.onSurfaceVariant,
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -170,18 +170,10 @@ class _SignInScreenState extends State<SignInScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     filled: true,
-                    fillColor: Colors.white,
+                    fillColor: colorScheme.surfaceContainerLowest,
                   ),
                   keyboardType: TextInputType.emailAddress,
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Please enter your email';
-                    }
-                    if (!value.contains('@')) {
-                      return 'Please enter a valid email';
-                    }
-                    return null;
-                  },
+                  validator: AppValidators.email,
                 ),
                 const SizedBox(height: 16),
                 // Password field
@@ -204,15 +196,10 @@ class _SignInScreenState extends State<SignInScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     filled: true,
-                    fillColor: Colors.white,
+                    fillColor: colorScheme.surfaceContainerLowest,
                   ),
                   obscureText: _obscurePassword,
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Please enter your password';
-                    }
-                    return null;
-                  },
+                  validator: AppValidators.password,
                 ),
                 const SizedBox(height: 8),
                 // Forgot password link
@@ -224,7 +211,7 @@ class _SignInScreenState extends State<SignInScreen> {
                     },
                     child: Text(
                       'Forgot Password?',
-                      style: TextStyle(color: AppColors.primary),
+                      style: TextStyle(color: colorScheme.primary),
                     ),
                   ),
                 ),
@@ -233,20 +220,20 @@ class _SignInScreenState extends State<SignInScreen> {
                 ElevatedButton(
                   onPressed: _isLoading ? null : _signIn,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
+                    backgroundColor: colorScheme.primary,
+                    foregroundColor: colorScheme.onPrimary,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
                   child: _isLoading
-                      ? const SizedBox(
+                      ? SizedBox(
                           height: 20,
                           width: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                            valueColor: AlwaysStoppedAnimation<Color>(colorScheme.onPrimary),
                           ),
                         )
                       : const Text(
@@ -261,18 +248,18 @@ class _SignInScreenState extends State<SignInScreen> {
                 // OR separator
                 Row(
                   children: [
-                    Expanded(child: Divider(color: AppColors.textLight)),
+                    Expanded(child: Divider(color: colorScheme.outlineVariant)),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Text(
                         'OR CONTINUE WITH',
                         style: TextStyle(
-                          color: AppColors.textLight,
+                          color: colorScheme.onSurfaceVariant,
                           fontSize: 12,
                         ),
                       ),
                     ),
-                    Expanded(child: Divider(color: AppColors.textLight)),
+                    Expanded(child: Divider(color: colorScheme.outlineVariant)),
                   ],
                 ),
                 const SizedBox(height: 24),
@@ -280,7 +267,7 @@ class _SignInScreenState extends State<SignInScreen> {
                 OutlinedButton(
                   onPressed: _isLoading ? null : _signInWithGoogle,
                   style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: AppColors.primary),
+                    side: BorderSide(color: colorScheme.primary),
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -298,11 +285,11 @@ class _SignInScreenState extends State<SignInScreen> {
                         },
                       ),
                       const SizedBox(width: 12),
-                      const Text(
+                      Text(
                         'Sign In with Google',
                         style: TextStyle(
                           fontSize: 16,
-                          color: AppColors.textPrimary,
+                          color: colorScheme.onSurface,
                         ),
                       ),
                     ],
@@ -315,7 +302,7 @@ class _SignInScreenState extends State<SignInScreen> {
                   children: [
                     Text(
                       "Don't have an account? ",
-                      style: TextStyle(color: AppColors.textSecondary),
+                      style: TextStyle(color: colorScheme.onSurfaceVariant),
                     ),
                     TextButton(
                       onPressed: () {
@@ -324,7 +311,7 @@ class _SignInScreenState extends State<SignInScreen> {
                       child: Text(
                         'Sign Up',
                         style: TextStyle(
-                          color: AppColors.primary,
+                          color: colorScheme.primary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),

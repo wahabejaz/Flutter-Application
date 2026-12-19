@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../routes/app_routes.dart';
-import '../../config/app_colors.dart';
 import '../../services/auth_service.dart';
 
 /// Verify Email Screen
@@ -19,18 +18,13 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     final user = FirebaseAuth.instance.currentUser;
     final email = user?.email ?? 'your email';
 
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        title: const Text(
-          'Verify Email',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
-        elevation: 0,
+        title: const Text('Verify Email'),
         automaticallyImplyLeading: false, // Prevent back navigation
       ),
       body: Padding(
@@ -42,7 +36,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
             Icon(
               Icons.email_outlined,
               size: 80,
-              color: AppColors.primary,
+              color: colorScheme.primary,
             ),
             const SizedBox(height: 32),
             Text(
@@ -63,7 +57,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
               email,
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                 fontWeight: FontWeight.bold,
-                color: AppColors.primary,
+                color: colorScheme.primary,
               ),
               textAlign: TextAlign.center,
             ),
@@ -117,7 +111,7 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
             TextButton(
               onPressed: _logout,
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.red,
+                foregroundColor: colorScheme.error,
               ),
               child: const Text('Logout'),
             ),
@@ -171,7 +165,6 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Verification email sent! Please check your email.'),
-            backgroundColor: AppColors.green,
           ),
         );
       }

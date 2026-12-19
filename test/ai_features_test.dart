@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:medicine_reminder_app/models/medicine_model.dart';
 import 'package:medicine_reminder_app/models/schedule_model.dart';
+import 'package:medicine_reminder_app/models/scanned_prescription_model.dart';
 import 'package:medicine_reminder_app/services/ai_agent_service.dart';
 import 'package:medicine_reminder_app/services/ai_config_service.dart';
 import 'package:medicine_reminder_app/services/ai_service.dart';
@@ -51,7 +52,7 @@ void main() {
 
   group('AIService Prescription JSON & PKR Estimator', () {
     test('parses fenced JSON and computes PKR totals', () {
-      final ai = AIService(openRouterApiKey: '', geminiApiKey: '');
+      final ai = AIService(backendBaseUrl: 'https://proxy.example.test');
       const rawResponse = '''
 ```json
 {
@@ -90,16 +91,109 @@ void main() {
       expect(result.medicines[0].reminderTimes, ['08:00', '20:00']);
       expect(result.medicines[0].estimatedPricePkr, 450);
 
-      // Panadol had 0 in JSON, so fallback PKR estimator fills it (35 PKR)
-      expect(result.medicines[1].estimatedPricePkr, 35);
-      expect(result.totalEstimatedPkr, 485);
+      expect(result.medicines[0].priceUnitLabel, contains('Unverified'));
+      expect(result.medicines[1].estimatedPricePkr, 0);
+      expect(result.medicines[1].priceUnitLabel, 'No verified price source');
+      expect(result.totalEstimatedPkr, 450);
 
       result.medicines[0].selected = false;
-      expect(result.selectedEstimatedPkr, 35);
+      expect(result.selectedEstimatedPkr, 0);
+    });
+
+    test('does not invent reminder times or prices for invalid model output', () {
+      final ai = AIService(backendBaseUrl: 'https://proxy.example.test');
+      final result = ai.parsePrescriptionJson('''
+        {"medicines":[{"name":"Test medicine","dosage":"1 tablet",
+        "frequency":"Daily","reminderTimes":["25:80"],"estimatedPricePkr":0}]}
+      ''');
+
+      expect(result.medicines.single.reminderTimes, isEmpty);
+      expect(result.medicines.single.estimatedPricePkr, 0);
+      expect(result.medicines.single.priceUnitLabel, 'No verified price source');
+    });
+
+    test('does not invent frequency, duration, quantity, or reminder times', () {
+      final ai = AIService(backendBaseUrl: 'https://proxy.example.test');
+      final result = ai.parsePrescriptionJson('''
+        {"medicines":[{"name":"Test medicine","dosage":"1 tablet"}]}
+      ''');
+      final medicine = result.medicines.single;
+
+      expect(medicine.frequency, 'Unknown');
+      expect(medicine.reminderTimes, isEmpty);
+      expect(medicine.reminderWeekdays, isEmpty);
+      expect(medicine.durationDays, isNull);
+      expect(medicine.quantity, isNull);
+    });
+
+    test('missing backend URL provides a run/build configuration hint', () async {
+      final ai = AIService(backendBaseUrl: '');
+
+      await expectLater(
+        ai.analyzePrescriptionImage(Uint8List.fromList([1])),
+        throwsA(
+          isA<AIBackendException>().having(
+            (error) => error.message,
+            'message',
+            contains('--dart-define=AI_BACKEND_URL'),
+          ),
+        ),
+      );
+    });
+
+    test('rejects oversized prescription images before making a request', () async {
+      final ai = AIService(backendBaseUrl: '');
+
+      await expectLater(
+        ai.analyzePrescriptionImage(
+          Uint8List(AIService.maxPrescriptionImageBytes + 1),
+        ),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 
   group('AiAgentService SQLite context & actions', () {
+    test('refuses to save scanned medicine without confirmed duration and stock', () async {
+      final item = ScannedMedicineItem(
+        name: 'Test medicine',
+        dosage: '1 tablet',
+        frequency: 'Daily',
+        reminderTimes: const ['09:00'],
+      );
+      final agent = AiAgentService(getDatabase: () async => database);
+
+      await expectLater(
+        agent.saveScannedMedicines(uid: 'user-1', items: [item]),
+        throwsA(isA<FormatException>()),
+      );
+      expect(
+        await database.query(
+          'medicines',
+          where: 'uid = ?',
+          whereArgs: ['user-1'],
+        ),
+        isEmpty,
+      );
+    });
+
+    test('refuses to save a weekly scanned medicine without confirmed weekdays', () async {
+      final item = ScannedMedicineItem(
+        name: 'Weekly medicine',
+        dosage: '1 tablet',
+        frequency: 'Weekly',
+        reminderTimes: const ['09:00'],
+        durationDays: 14,
+        quantity: 2,
+      );
+      final agent = AiAgentService(getDatabase: () async => database);
+
+      await expectLater(
+        agent.saveScannedMedicines(uid: 'user-1', items: [item]),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
     test('loads today schedule, low stock, and marks pending dose taken', () async {
       final now = DateTime(2026, 12, 7, 10, 0);
       final medId = await database.insert(
@@ -166,25 +260,24 @@ void main() {
   });
 
   group('AIService Agent Chat', () {
-    test('parses [ACTION] tag from OpenRouter response', () async {
+    test('sends authenticated request to backend and parses assistant action', () async {
       final mockClient = MockClient((request) async {
+        expect(request.url.path, '/api/ai/assistant');
+        expect(request.headers['authorization'], 'Bearer test-token');
+        final requestBody = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(requestBody['user_message'], 'Mark my Panadol as taken');
+        expect(requestBody['context'], isA<String>());
         return http.Response(
           jsonEncode({
-            'choices': [
-              {
-                'message': {
-                  'content':
-                      'Sure, I will mark your evening Panadol dose as taken.\n[ACTION: {"type": "mark_dose_taken", "scheduleId": 42, "medicineName": "Panadol"}]',
-                },
-              },
-            ],
+            'reply': 'Sure, I will mark your evening Panadol dose as taken.\n[ACTION: {"type": "mark_dose_taken", "scheduleId": 42, "medicineName": "Panadol"}]',
           }),
           200,
         );
       });
 
       final ai = AIService(
-        openRouterApiKey: 'test-key',
+        backendBaseUrl: 'https://proxy.example.test',
+        idTokenProvider: () async => 'test-token',
         client: mockClient,
       );
 
@@ -218,7 +311,7 @@ void main() {
     });
 
     test('offline fallback answers schedule status without API key', () async {
-      final ai = AIService(openRouterApiKey: '');
+      final ai = AIService(backendBaseUrl: '');
       const ctx = AiAppContext(
         medicines: [],
         todayDoses: [
@@ -255,40 +348,42 @@ void main() {
     });
   });
 
-  group('AiConfigService persistent API keys', () {
-    test('persists custom keys across initialize and clears back to default', () async {
-      SharedPreferences.setMockInitialValues({});
-      final config = AiConfigService();
-      config.resetCacheForTest();
-      await config.initialize();
-
-      expect(config.hasCustomOpenRouterKey, isFalse);
-      expect(config.hasCustomGeminiKey, isFalse);
-
-      await config.saveKeys(
-        openRouterKey: '  sk-or-custom-123  ',
-        geminiKey: 'AIza-custom-456',
-      );
-      expect(config.openRouterApiKey, 'sk-or-custom-123');
-      expect(config.geminiApiKey, 'AIza-custom-456');
-
-      // Simulate fresh app restart reading from SharedPreferences
-      config.resetCacheForTest();
-      await config.initialize();
-      expect(config.openRouterApiKey, 'sk-or-custom-123');
-      expect(config.geminiApiKey, 'AIza-custom-456');
-
-      // Clearing restores null/built-in fallback
-      await config.saveKeys(openRouterKey: '', geminiKey: '');
-      expect(config.hasCustomOpenRouterKey, isFalse);
-      expect(config.hasCustomGeminiKey, isFalse);
+  test('startup removes legacy client-side AI provider key preferences', () async {
+    SharedPreferences.setMockInitialValues({
+      'custom_openrouter_api_key': 'legacy-secret-value',
+      'custom_gemini_api_key': 'legacy-secret-value',
     });
+    await AiConfigService().initialize();
+    final preferences = await SharedPreferences.getInstance();
+
+    expect(preferences.containsKey('custom_openrouter_api_key'), isFalse);
+    expect(preferences.containsKey('custom_gemini_api_key'), isFalse);
+  });
+
+  test('backend provider errors are reported without exposing response bodies', () async {
+    final ai = AIService(
+      backendBaseUrl: 'https://proxy.example.test',
+      idTokenProvider: () async => 'test-token',
+      client: MockClient((request) async => http.Response(
+        jsonEncode({'detail': 'AI request limit reached.'}),
+        429,
+      )),
+    );
+
+    await expectLater(
+      ai.generateMedicineExplanation(
+        name: 'Unknown medicine',
+        dosage: '1 tablet',
+        frequency: 'daily',
+      ),
+      throwsA(isA<AIBackendException>().having((error) => error.statusCode, 'status', 429)),
+    );
   });
 
   group('UserDataService 1-month demo seeder', () {
     test('seeds 4 medicines and 37 days of schedules readable by AiAgentService', () async {
       final service = UserDataService(
-        cancelAllNotifications: () async {},
+        cancelMedicineNotifications: (_) async {},
       );
       final now = DateTime(2026, 12, 17, 10, 0);
       final summary = await service.seedOneMonthDemoData(

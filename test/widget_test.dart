@@ -5,6 +5,7 @@ import 'package:medicine_reminder_app/widgets/health_banner.dart';
 import 'package:medicine_reminder_app/widgets/next_dose_card.dart';
 import 'package:medicine_reminder_app/widgets/progress_strip.dart';
 import 'package:medicine_reminder_app/widgets/status_pill.dart';
+import 'package:medicine_reminder_app/widgets/app_textfield.dart';
 
 void main() {
   final now = DateTime(2026, 10, 7, 8);
@@ -220,6 +221,26 @@ void main() {
       expect(find.bySemanticsLabel('Dose status: Taken'), findsOneWidget);
       expect(find.bySemanticsLabel('Dose status: Upcoming'), findsOneWidget);
       expect(find.bySemanticsLabel('Dose status: Missed'), findsOneWidget);
+    }
+  });
+
+  testWidgets('AppTextField uses the active light and dark surface colors', (
+    tester,
+  ) async {
+    for (final theme in [ThemeData.light(), ThemeData.dark()]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: const Scaffold(body: AppTextField(labelText: 'Email')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final input = tester.widget<InputDecorator>(find.byType(InputDecorator));
+      expect(
+        input.decoration.fillColor,
+        theme.colorScheme.surfaceContainerLowest,
+      );
     }
   });
 

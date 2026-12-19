@@ -24,6 +24,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>MedTime uses the camera when you choose to scan a prescription.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>MedTime accesses a selected photo when you choose to scan a prescription.</string>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

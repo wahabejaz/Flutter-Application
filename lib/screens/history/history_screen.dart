@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../../config/app_colors.dart';
 import '../../services/db/sqlite_service.dart';
 import '../../utils/date_time_helpers.dart';
 
@@ -87,28 +86,16 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: AppColors.background,
-        appBar: widget.embedded
-          ? null
-          : AppBar(
-        title: const Text(
-          'History Log',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        backgroundColor: Colors.white,
-        elevation: 0,
-        ),
+      appBar: widget.embedded ? null : AppBar(title: const Text('History Log')),
       body: Column(
         children: [
           // Filter Buttons
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              gradient: AppColors.orangeGradient,
+              color: colorScheme.surfaceContainerHighest,
               borderRadius: const BorderRadius.only(
                 bottomLeft: Radius.circular(20),
                 bottomRight: Radius.circular(20),
@@ -117,15 +104,15 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
             child: Row(
               children: [
                 Expanded(
-                  child: _buildFilterButton('Taken', AppColors.green),
+                  child: _buildFilterButton(context, 'Taken'),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: _buildFilterButton('Missed', AppColors.orange),
+                  child: _buildFilterButton(context, 'Missed'),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: _buildFilterButton('All', AppColors.textPrimary),
+                  child: _buildFilterButton(context, 'All'),
                 ),
               ],
             ),
@@ -140,13 +127,13 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
                         Icon(
                           Icons.history,
                           size: 48,
-                          color: AppColors.textLight,
+                          color: colorScheme.onSurfaceVariant,
                         ),
                         const SizedBox(height: 16),
                         Text(
                           'No history found',
                           style: TextStyle(
-                            color: AppColors.textSecondary,
+                            color: colorScheme.onSurfaceVariant,
                           ),
                         ),
                       ],
@@ -169,11 +156,10 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
-                                color: AppColors.textPrimary,
                               ),
                             ),
                           ),
-                          ...entries.map((entry) => _buildHistoryCard(entry)),
+                          ...entries.map((entry) => _buildHistoryCard(context, entry)),
                           const SizedBox(height: 24),
                         ],
                       );
@@ -185,8 +171,19 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
     );
   }
 
-  Widget _buildFilterButton(String label, Color activeColor) {
+  Widget _buildFilterButton(BuildContext context, String label) {
+    final colorScheme = Theme.of(context).colorScheme;
     final isSelected = _selectedFilter == label;
+    final activeColor = switch (label) {
+      'Taken' => colorScheme.tertiary,
+      'Missed' => colorScheme.error,
+      _ => colorScheme.primary,
+    };
+    final activeForeground = switch (label) {
+      'Taken' => colorScheme.onTertiary,
+      'Missed' => colorScheme.onError,
+      _ => colorScheme.onPrimary,
+    };
     return ElevatedButton(
       onPressed: () {
         setState(() {
@@ -195,8 +192,8 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
         _loadHistory();
       },
       style: ElevatedButton.styleFrom(
-        backgroundColor: isSelected ? activeColor : Colors.white,
-        foregroundColor: isSelected ? Colors.white : AppColors.pastelOrange,
+        backgroundColor: isSelected ? activeColor : colorScheme.surfaceContainerLow,
+        foregroundColor: isSelected ? activeForeground : colorScheme.onSurfaceVariant,
         padding: const EdgeInsets.symmetric(vertical: 12),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
@@ -211,18 +208,21 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
     );
   }
 
-  Widget _buildHistoryCard(Map<String, dynamic> entry) {
+  Widget _buildHistoryCard(BuildContext context, Map<String, dynamic> entry) {
+    final colorScheme = Theme.of(context).colorScheme;
     final medicineName = entry['name'] as String;
     final dosage = entry['dosage'] as String;
     final time = entry['scheduledTime'] as String;
     final status = entry['status'] as String;
     final isTaken = status == 'taken';
+    final statusColor = isTaken ? colorScheme.tertiary : colorScheme.error;
+    final statusForeground = isTaken ? colorScheme.onTertiary : colorScheme.onError;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
@@ -238,7 +238,7 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
             width: 4,
             height: 60,
             decoration: BoxDecoration(
-              color: isTaken ? AppColors.green : AppColors.orange,
+              color: statusColor,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -252,7 +252,6 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
-                    color: AppColors.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -260,7 +259,7 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
                   dosage,
                   style: TextStyle(
                     fontSize: 14,
-                    color: AppColors.textSecondary,
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -271,14 +270,14 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
               Icon(
                 Icons.access_time,
                 size: 18,
-                color: isTaken ? AppColors.green : AppColors.orange,
+                color: statusColor,
               ),
               const SizedBox(width: 4),
               Text(
                 DateTimeHelpers.formatTime12Hour(time),
                 style: TextStyle(
                   fontSize: 14,
-                  color: isTaken ? AppColors.green : AppColors.orange,
+                  color: statusColor,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -288,13 +287,13 @@ class _HistoryScreenState extends State<HistoryScreen> with WidgetsBindingObserv
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: isTaken ? AppColors.green : AppColors.orange,
+              color: statusColor,
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
               isTaken ? 'Taken' : 'Missed',
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: statusForeground,
                 fontWeight: FontWeight.bold,
               ),
             ),

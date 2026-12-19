@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../../config/app_colors.dart';
 import '../../services/ai_config_service.dart';
 import '../../services/theme_service.dart';
 import '../../services/notification_service.dart';
@@ -59,7 +58,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Test notification sent!'),
-            backgroundColor: AppColors.green,
           ),
         );
       }
@@ -68,7 +66,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error sending test notification: $e'),
-            backgroundColor: AppColors.red,
           ),
         );
       }
@@ -93,7 +90,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.red),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
             child: const Text('Reset'),
           ),
         ],
@@ -108,7 +107,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('All data has been reset'),
-              backgroundColor: AppColors.green,
             ),
           );
         }
@@ -117,7 +115,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text('Error resetting data: $e'),
-              backgroundColor: AppColors.red,
             ),
           );
         }
@@ -127,25 +124,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        title: Text(
-          'Settings',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: Theme.of(context).appBarTheme.titleTextStyle?.color,
-          ),
-        ),
-        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(
-            Icons.arrow_back,
-            color: Theme.of(context).appBarTheme.iconTheme?.color,
-          ),
-          onPressed: () => Navigator.pop(context),
-        ),
+        title: const Text('Settings'),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),
@@ -155,7 +137,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             // Settings Menu
             Container(
               decoration: BoxDecoration(
-                color: Theme.of(context).cardColor,
+                color: colorScheme.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(16),
                 boxShadow: [
                   BoxShadow(
@@ -174,7 +156,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           themeService.themeMode == ThemeMode.light
                               ? Icons.light_mode
                               : Icons.dark_mode,
-                          color: AppColors.primary,
+                          color: colorScheme.primary,
                         ),
                         title: const Text('Theme Mode'),
                         subtitle: Text(
@@ -187,7 +169,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const Divider(),
                       ListTile(
-                        leading: Icon(Icons.notifications, color: AppColors.primary),
+                        leading: Icon(Icons.notifications, color: colorScheme.primary),
                         title: const Text('Re-request Notification Permissions'),
                         subtitle: const Text('Request notification and exact-alarm access'),
                         trailing: const Icon(Icons.refresh),
@@ -225,7 +207,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const Divider(),
                       ListTile(
-                        leading: Icon(Icons.notifications_active, color: AppColors.primary),
+                        leading: Icon(Icons.notifications_active, color: colorScheme.primary),
                         title: const Text('Test Notification'),
                         subtitle: const Text('Send a test notification now'),
                         trailing: const Icon(Icons.chevron_right),
@@ -233,17 +215,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       const Divider(),
                       ListTile(
-                        leading: Icon(Icons.key_outlined, color: AppColors.primary),
-                        title: const Text('AI API Keys'),
-                        subtitle: Text(_aiKeysSubtitle()),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: _showAiKeysDialog,
+                        leading: Icon(Icons.key_outlined, color: colorScheme.primary),
+                        title: const Text('AI Service'),
+                        subtitle: Text(
+                          AiConfigService().isBackendConfigured
+                              ? 'Secure backend endpoint configured'
+                              : 'AI backend not configured',
+                        ),
+                        trailing: const Icon(Icons.info_outline),
+                        onTap: _showAiBackendInfo,
                       ),
                       const Divider(),
                       ListTile(
                         leading: Icon(
                           Icons.delete_forever,
-                          color: AppColors.red,
+                          color: colorScheme.error,
                         ),
                         title: const Text('Reset Data'),
                         subtitle: const Text('Delete all medicines and history'),
@@ -262,6 +248,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showThemeSelector(BuildContext context, ThemeService themeService) {
+    final colorScheme = Theme.of(context).colorScheme;
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -285,12 +272,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: Icon(
                   Icons.light_mode,
                   color: themeService.themeMode == ThemeMode.light
-                      ? AppColors.primary
-                      : Colors.grey,
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
                 ),
                 title: const Text('Light Mode'),
                 trailing: themeService.themeMode == ThemeMode.light
-                    ? Icon(Icons.check, color: AppColors.primary)
+                    ? Icon(Icons.check, color: colorScheme.primary)
                     : null,
                 onTap: () {
                   themeService.setThemeMode(ThemeMode.light);
@@ -301,12 +288,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: Icon(
                   Icons.dark_mode,
                   color: themeService.themeMode == ThemeMode.dark
-                      ? AppColors.primary
-                      : Colors.grey,
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
                 ),
                 title: const Text('Dark Mode'),
                 trailing: themeService.themeMode == ThemeMode.dark
-                    ? Icon(Icons.check, color: AppColors.primary)
+                    ? Icon(Icons.check, color: colorScheme.primary)
                     : null,
                 onTap: () {
                   themeService.setThemeMode(ThemeMode.dark);
@@ -320,108 +307,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  String _aiKeysSubtitle() {
-    final config = AiConfigService();
-    if (config.hasCustomOpenRouterKey || config.hasCustomGeminiKey) {
-      return 'Using your saved custom key(s)';
-    }
-    if (config.hasBuiltInOpenRouterKey || config.hasBuiltInGeminiKey) {
-      return 'Using built-in default key(s)';
-    }
-    return 'Not set (tap to add your key)';
-  }
-
-  Future<void> _showAiKeysDialog() async {
-    final config = AiConfigService();
-    final openRouterCtrl = TextEditingController(
-      text: config.customOpenRouterKey ?? '',
-    );
-    final geminiCtrl = TextEditingController(
-      text: config.customGeminiKey ?? '',
-    );
-
-    final action = await showDialog<String>(
+  void _showAiBackendInfo() {
+    showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('AI API Keys'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Leave blank to use the app\'s built-in default key (if available). '
-                'Any key you save here stays stored on your device.',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: openRouterCtrl,
-                decoration: InputDecoration(
-                  labelText: 'OpenRouter API Key',
-                  hintText: config.hasBuiltInOpenRouterKey
-                      ? 'Built-in key active (enter to override)'
-                      : 'sk-or-v1-...',
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: geminiCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Gemini API Key (Fallback)',
-                  hintText: config.hasBuiltInGeminiKey
-                      ? 'Built-in key active (enter to override)'
-                      : 'AIza...',
-                ),
-              ),
-            ],
-          ),
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AI Service'),
+        content: Text(
+          AiConfigService().isBackendConfigured
+              ? 'AI requests use the authenticated service endpoint configured for this app. Provider credentials are not stored on this device.'
+              : AiConfigService.backendConfigurationHint,
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, 'clear'),
-            child: const Text('Use Default'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, 'save'),
-            child: const Text('Save'),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
           ),
         ],
       ),
     );
-
-    if (action == 'save') {
-      await config.saveKeys(
-        openRouterKey: openRouterCtrl.text,
-        geminiKey: geminiCtrl.text,
-      );
-      if (!mounted) {
-        openRouterCtrl.dispose();
-        geminiCtrl.dispose();
-        return;
-      }
-      setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('AI API keys saved')),
-      );
-    } else if (action == 'clear') {
-      await config.saveKeys(openRouterKey: '', geminiKey: '');
-      if (!mounted) {
-        openRouterCtrl.dispose();
-        geminiCtrl.dispose();
-        return;
-      }
-      setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Reverted to built-in default AI keys')),
-      );
-    }
-
-    openRouterCtrl.dispose();
-    geminiCtrl.dispose();
   }
 }

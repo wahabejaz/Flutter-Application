@@ -6,7 +6,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter/services.dart';
 
-import '../../config/app_colors.dart';
 import '../../config/app_theme.dart';
 import '../../models/medicine_model.dart';
 import '../../routes/app_routes.dart';
@@ -93,8 +92,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _rescheduleNotifications() async {
     try {
-      await _scheduler.cancelExpiredReminders();
-      await _scheduler.rescheduleAllNotifications();
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+      await _notificationService.refreshLocalTimezone();
+      await _notificationService.cancelAllNotifications();
+      await _scheduler.cancelExpiredReminders(uid: uid);
+      await _scheduler.rescheduleAllNotifications(uid: uid);
     } catch (error) {
       debugPrint('Failed to refresh medicine reminders: $error');
     }
@@ -139,7 +142,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
 
       final db = await _dbService.database;
-      await _scheduler.markOverdueSchedulesAsMissed();
+      await _scheduler.markOverdueSchedulesAsMissed(uid: currentUser.uid);
       final todayString = DateFormat('yyyy-MM-dd').format(DateTime.now());
       final schedules = await db.rawQuery(
         '''
@@ -200,9 +203,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     bool lateDose = false,
   }) async {
     try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
       final transitioned = await _scheduler.markAsTaken(
         scheduleId,
         medicineId,
+        uid: uid,
         lateDose: lateDose,
       );
       await _loadTodayData();
@@ -215,7 +221,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ? 'Dose marked as taken'
                 : 'This dose was already updated',
           ),
-          backgroundColor: transitioned ? AppColors.green : AppColors.orange,
         ),
       );
     } catch (error) {
@@ -233,7 +238,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _snooze(int scheduleId, int medicineId) async {
     try {
-      final snoozed = await _scheduler.snoozeSchedule(scheduleId, medicineId);
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+      final snoozed = await _scheduler.snoozeSchedule(
+        scheduleId,
+        medicineId,
+        uid: uid,
+      );
       await _loadTodayData();
       if (!mounted) return;
       final until = DateFormat(
@@ -253,7 +264,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _markAsMissed(int scheduleId, int medicineId) async {
     try {
-      await _scheduler.markAsMissed(scheduleId, medicineId);
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+      await _scheduler.markAsMissed(scheduleId, medicineId, uid: uid);
       await _loadTodayData();
     } catch (error) {
       if (mounted) _showError('Could not update dose status', error);
@@ -290,9 +303,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     final parts = payload.split(':');
-    if (parts.length < 5) return;
-    final medicineId = int.tryParse(parts[1]);
-    final reminderIndex = int.tryParse(parts[2]);
+    if (parts.length < 6) return;
+    final medicineId = int.tryParse(parts[2]);
+    final reminderIndex = int.tryParse(parts[3]);
     if (medicineId == null ||
         reminderIndex == null ||
         notificationId ~/ 100 != medicineId) {
@@ -300,10 +313,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     final db = await _dbService.database;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
     final medicineRows = await db.query(
       'medicines',
-      where: 'id = ?',
-      whereArgs: [medicineId],
+      where: 'id = ? AND uid = ?',
+      whereArgs: [medicineId, uid],
       limit: 1,
     );
     if (medicineRows.isEmpty) return;
@@ -314,9 +329,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         .toList();
     if (reminderIndex < 0 || reminderIndex >= reminderTimes.length) return;
 
-    if (parts[3] == 'Monthly') {
+    if (parts[4] == 'Monthly') {
       try {
-        await _scheduler.scheduleMedicineReminders(Medicine.fromMap(medicine));
+        await _scheduler.scheduleMedicineReminders(
+          Medicine.fromMap(medicine),
+          uid: uid,
+        );
       } catch (error) {
         debugPrint('Failed to re-arm monthly reminder: $error');
       }

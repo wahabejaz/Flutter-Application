@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../../config/app_colors.dart';
 import '../../config/app_theme.dart';
 import '../../services/db/sqlite_service.dart';
 import '../../services/reminder_scheduler.dart';
@@ -88,9 +87,12 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     int medicineId, {
     bool lateDose = false,
   }) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
     final transitioned = await _scheduler.markAsTaken(
       scheduleId,
       medicineId,
+      uid: uid,
       lateDose: lateDose,
     );
     await _loadSchedules();
@@ -103,7 +105,6 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                 ? 'Medicine marked as taken'
                 : 'This dose was already updated',
           ),
-          backgroundColor: transitioned ? AppColors.green : AppColors.orange,
         ),
       );
     }
@@ -125,11 +126,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF1565C0), Color(0xFF0D47A1)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              color: scheme.primary,
               borderRadius: const BorderRadius.only(
                 bottomLeft: Radius.circular(20),
                 bottomRight: Radius.circular(20),
@@ -139,10 +136,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               children: [
                 Text(
                   DateFormat('MMMM yyyy').format(_selectedDate),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                    color: scheme.onPrimary,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -215,8 +212,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               child: Center(
                 child: Text(
                   day,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: scheme.onPrimary,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -412,7 +409,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     onPressed: () => _markAsTaken(scheduleId, medicineId),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: statusColor,
-                      foregroundColor: scheme.onPrimary,
+                      foregroundColor: AppStatusColors.onUpcoming(context),
                       minimumSize: const Size(48, 48),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),

@@ -27,6 +27,15 @@ abstract final class AppStatusColors {
   static Color missed(BuildContext context) =>
       _color(context, const Color(0xFFB3261E), const Color(0xFFEF9A9A));
 
+  static Color onTaken(BuildContext context) =>
+      _color(context, Colors.white, const Color(0xFF102A14));
+
+  static Color onUpcoming(BuildContext context) =>
+      _color(context, Colors.white, const Color(0xFF352500));
+
+  static Color onMissed(BuildContext context) =>
+      _color(context, Colors.white, const Color(0xFF3B1110));
+
   static Color _color(BuildContext context, Color light, Color dark) =>
       Theme.of(context).brightness == Brightness.dark ? dark : light;
 }

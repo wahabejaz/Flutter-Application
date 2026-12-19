@@ -16,28 +16,29 @@ class DemoSeedSummary {
 
 class UserDataService {
   final SQLiteService _dbService;
-  final Future<void> Function() _cancelAllNotifications;
+  final Future<void> Function(int medicineId) _cancelMedicineNotifications;
 
   UserDataService({
     SQLiteService? dbService,
-    Future<void> Function()? cancelAllNotifications,
+    Future<void> Function(int medicineId)? cancelMedicineNotifications,
   })  : _dbService = dbService ?? SQLiteService(),
-        _cancelAllNotifications = cancelAllNotifications ??
-            NotificationService().cancelAllNotifications;
+        _cancelMedicineNotifications = cancelMedicineNotifications ??
+            NotificationService().cancelMedicineNotifications;
 
   Future<void> clearCurrentUserData(String uid) async {
-    await _cancelAllNotifications();
     final db = await _dbService.database;
+    final medicines = await db.query(
+      'medicines',
+      columns: ['id'],
+      where: 'uid = ?',
+      whereArgs: [uid],
+    );
+    final medicineIds = medicines.map((row) => row['id'] as int).toList();
+    for (final medicineId in medicineIds) {
+      await _cancelMedicineNotifications(medicineId);
+    }
 
     await db.transaction((transaction) async {
-      final medicines = await transaction.query(
-        'medicines',
-        columns: ['id'],
-        where: 'uid = ?',
-        whereArgs: [uid],
-      );
-      final medicineIds = medicines.map((row) => row['id'] as int).toList();
-
       for (final medicineId in medicineIds) {
         await transaction.delete(
           'history',

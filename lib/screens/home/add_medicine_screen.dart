@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:provider/provider.dart';
-import '../../config/app_colors.dart';
 import '../../models/medicine_model.dart';
 import '../../services/db/medicine_dao.dart';
 import '../../services/reminder_scheduler.dart';
 import '../../services/notification_service.dart';
+import '../../utils/form_validators.dart';
+import '../../config/app_policy.dart';
 
 /// Add Medicine Screen
 /// Allows users to add a new medicine with all details
@@ -116,6 +117,12 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
       if (_reminderTimes.contains(timeStr)) {
         scaffoldMessenger.showSnackBar(
           const SnackBar(content: Text('This reminder time is already added')),
+        );
+        return;
+      }
+      if (_reminderTimes.length >= AppPolicy.maxReminderTimes) {
+        scaffoldMessenger.showSnackBar(
+          const SnackBar(content: Text('You can add up to 12 reminder times.')),
         );
         return;
       }
@@ -236,14 +243,13 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
 
       // Schedule reminders only if not "As Needed"
       if (_frequency != 'As Needed') {
-        await _scheduler.scheduleMedicineReminders(medicineWithId);
+        await _scheduler.scheduleMedicineReminders(medicineWithId, uid: currentUser.uid);
       }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Medicine added successfully!'),
-            backgroundColor: AppColors.green,
           ),
         );
         Navigator.pop(context, true); // Return true to indicate success
@@ -266,18 +272,10 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: const Text(
-          'Add Medication',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        backgroundColor: Colors.white,
-        elevation: 0,
+        title: const Text('Add Medication'),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
@@ -298,14 +296,9 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: colorScheme.surfaceContainerLowest,
                 ),
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter medication name';
-                  }
-                  return null;
-                },
+                validator: (value) => AppValidators.requiredText(value, label: 'Medication name'),
               ),
               const SizedBox(height: 24),
               // Dosage
@@ -320,14 +313,9 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: colorScheme.surfaceContainerLowest,
                 ),
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter dosage';
-                  }
-                  return null;
-                },
+                validator: (value) => AppValidators.requiredText(value, label: 'Dosage'),
               ),
               const SizedBox(height: 24),
               // Stock Count
@@ -343,18 +331,9 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: colorScheme.surfaceContainerLowest,
                 ),
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter initial stock count';
-                  }
-                  final count = int.tryParse(value);
-                  if (count == null || count < 0) {
-                    return 'Please enter a valid number';
-                  }
-                  return null;
-                },
+                validator: AppValidators.stockCount,
               ),
               const SizedBox(height: 24),
               // Frequency
@@ -367,7 +346,7 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: colorScheme.surfaceContainerLowest,
                 ),
                 items: ['Daily', 'Weekly', 'Monthly', 'As Needed'].map((String value) {
                   return DropdownMenuItem<String>(
@@ -427,9 +406,9 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                           child: Container(
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: colorScheme.surfaceContainerLow,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey.shade300),
+                              border: Border.all(color: colorScheme.outlineVariant),
                             ),
                             child: Row(
                               children: [
@@ -455,9 +434,9 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                           child: Container(
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: colorScheme.surfaceContainerLow,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey.shade300),
+                              border: Border.all(color: colorScheme.outlineVariant),
                             ),
                             child: Row(
                               children: [
@@ -483,9 +462,9 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                   child: Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: colorScheme.surfaceContainerLow,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.grey.shade300),
+                      border: Border.all(color: colorScheme.outlineVariant),
                     ),
                     child: Row(
                       children: [
@@ -493,7 +472,7 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                         const SizedBox(width: 8),
                         const Text('Add Reminder Time'),
                         const Spacer(),
-                        Icon(Icons.add, color: AppColors.primary),
+                        Icon(Icons.add, color: colorScheme.primary),
                       ],
                     ),
                   ),
@@ -527,7 +506,7 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: colorScheme.surfaceContainerLowest,
                 ),
               ),
               const SizedBox(height: 24),
@@ -537,13 +516,18 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
+                  color: colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: _iconColors.map((color) {
                     final isSelected = _selectedIconColor == color;
+                    final iconForeground =
+                        ThemeData.estimateBrightnessForColor(Color(color)) ==
+                                Brightness.dark
+                            ? Colors.white
+                            : Colors.black87;
                     return GestureDetector(
                       onTap: () => setState(() => _selectedIconColor = color),
                       child: Container(
@@ -553,13 +537,15 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                           color: Color(color),
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: isSelected ? Colors.white : Colors.transparent,
+                            color: isSelected
+                                ? colorScheme.surface
+                                : Colors.transparent,
                             width: 3,
                           ),
                         ),
                         child: Icon(
                           Icons.medication,
-                          color: Colors.white,
+                          color: iconForeground,
                           size: 24,
                         ),
                       ),
@@ -574,20 +560,20 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
                 child: ElevatedButton(
                   onPressed: _isLoading ? null : _saveMedicine,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
+                    backgroundColor: colorScheme.primary,
+                    foregroundColor: colorScheme.onPrimary,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
                   child: _isLoading
-                      ? const SizedBox(
+                      ? SizedBox(
                           height: 20,
                           width: 20,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                            valueColor: AlwaysStoppedAnimation<Color>(colorScheme.onPrimary),
                           ),
                         )
                       : const Text(
@@ -613,7 +599,6 @@ class _AddMedicineScreenState extends State<AddMedicineScreen> {
       style: const TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.bold,
-        color: AppColors.textPrimary,
       ),
     );
   }

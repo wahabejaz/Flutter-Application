@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../config/app_theme.dart';
+import '../../config/app_policy.dart';
 import '../../models/medicine_model.dart';
 import '../../routes/app_routes.dart';
 import '../../services/db/medicine_dao.dart';
@@ -154,7 +155,8 @@ class _MedicineListPageState extends State<_MedicineListPage> {
         itemBuilder: (context, index) {
           final medicine = _medicines[index];
           final isOut = medicine.stockCount == 0;
-          final isLow = medicine.stockCount > 0 && medicine.stockCount <= 5;
+            final isLow = medicine.stockCount > 0 &&
+              medicine.stockCount <= AppPolicy.lowStockThreshold;
           final stockColor = isOut
               ? AppStatusColors.missed(context)
               : isLow
@@ -165,7 +167,15 @@ class _MedicineListPageState extends State<_MedicineListPage> {
               minTileHeight: 88,
               leading: CircleAvatar(
                 backgroundColor: Color(medicine.iconColor),
-                child: const Icon(Icons.medication, color: Colors.white),
+                child: Icon(
+                  Icons.medication,
+                  color: ThemeData.estimateBrightnessForColor(
+                            Color(medicine.iconColor),
+                          ) ==
+                          Brightness.dark
+                      ? Colors.white
+                      : Colors.black87,
+                ),
               ),
               title: Text(medicine.name),
               subtitle: Column(

@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:provider/provider.dart';
-import '../../config/app_colors.dart';
 import '../../models/medicine_model.dart';
 import '../../services/db/medicine_dao.dart';
 import '../../services/reminder_scheduler.dart';
 import '../../services/notification_service.dart';
+import '../../utils/form_validators.dart';
+import '../../config/app_policy.dart';
 
 /// Edit Medicine Screen
 /// Allows users to edit an existing medicine with all details pre-filled
@@ -131,6 +132,12 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
         );
         return;
       }
+      if (_reminderTimes.length >= AppPolicy.maxReminderTimes) {
+        scaffoldMessenger.showSnackBar(
+          const SnackBar(content: Text('You can add up to 12 reminder times.')),
+        );
+        return;
+      }
 
       // Check if time is valid for today
       if (_isSameDate(_startDate, DateTime.now()) && !_isReminderTimeValidForToday(timeStr)) {
@@ -246,11 +253,17 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
       );
 
       // Update medicine in database
-      await _medicineDAO.updateMedicine(updatedMedicine);
+      final updated = await _medicineDAO.updateMedicine(
+        updatedMedicine,
+        uid: currentUser.uid,
+      );
+      if (updated != 1) {
+        throw StateError('Medicine is no longer available to this account.');
+      }
 
       // Cancel existing notifications and schedule new ones
-      await _scheduler.cancelMedicineReminders(widget.medicine.id!);
-      await _scheduler.scheduleMedicineReminders(updatedMedicine);
+      await _scheduler.cancelMedicineReminders(widget.medicine.id!, uid: currentUser.uid);
+      await _scheduler.scheduleMedicineReminders(updatedMedicine, uid: currentUser.uid);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -280,30 +293,16 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
       style: const TextStyle(
         fontSize: 16,
         fontWeight: FontWeight.w600,
-        color: AppColors.textPrimary,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Edit Medicine',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: AppColors.textPrimary,
-          ),
-        ),
-        backgroundColor: Colors.white,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: AppColors.textPrimary),
-        titleTextStyle: const TextStyle(
-          color: AppColors.textPrimary,
-          fontSize: 20,
-          fontWeight: FontWeight.bold,
-        ),
+        title: const Text('Edit Medicine'),
         actions: [
           TextButton(
             onPressed: _isLoading ? null : _updateMedicine,
@@ -313,10 +312,10 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text(
+                : Text(
                     'Save',
                     style: TextStyle(
-                      color: AppColors.primary,
+                      color: colorScheme.primary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -344,14 +343,9 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: colorScheme.surfaceContainerLowest,
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please enter medication name';
-                        }
-                        return null;
-                      },
+                      validator: (value) => AppValidators.requiredText(value, label: 'Medication name'),
                     ),
                     const SizedBox(height: 24),
 
@@ -367,14 +361,9 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: colorScheme.surfaceContainerLowest,
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please enter dosage';
-                        }
-                        return null;
-                      },
+                      validator: (value) => AppValidators.requiredText(value, label: 'Dosage'),
                     ),
                     const SizedBox(height: 24),
 
@@ -391,18 +380,9 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: colorScheme.surfaceContainerLowest,
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Please enter initial stock count';
-                        }
-                        final count = int.tryParse(value);
-                        if (count == null || count < 0) {
-                          return 'Please enter a valid number';
-                        }
-                        return null;
-                      },
+                      validator: AppValidators.stockCount,
                     ),
                     const SizedBox(height: 24),
 
@@ -416,7 +396,7 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: colorScheme.surfaceContainerLowest,
                       ),
                       items: ['Daily', 'Weekly', 'Monthly', 'As Needed']
                           .map((freq) => DropdownMenuItem(
@@ -474,9 +454,9 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                             child: Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                border: Border.all(color: Colors.grey.shade300),
+                                border: Border.all(color: colorScheme.outlineVariant),
                                 borderRadius: BorderRadius.circular(12),
-                                color: Colors.white,
+                                color: colorScheme.surfaceContainerLow,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -485,7 +465,7 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                                     'Start Date',
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: Colors.grey.shade600,
+                                      color: colorScheme.onSurfaceVariant,
                                     ),
                                   ),
                                   const SizedBox(height: 4),
@@ -508,9 +488,9 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                             child: Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                border: Border.all(color: Colors.grey.shade300),
+                                border: Border.all(color: colorScheme.outlineVariant),
                                 borderRadius: BorderRadius.circular(12),
-                                color: Colors.white,
+                                color: colorScheme.surfaceContainerLow,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -519,7 +499,7 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                                     'End Date',
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: Colors.grey.shade600,
+                                      color: colorScheme.onSurfaceVariant,
                                     ),
                                   ),
                                   const SizedBox(height: 4),
@@ -546,7 +526,7 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                       Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.grey.shade50,
+                        color: colorScheme.surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Column(
@@ -558,14 +538,14 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                                 child: Text(
                                   'Add reminder times',
                                   style: TextStyle(
-                                    color: Colors.grey.shade600,
+                                    color: colorScheme.onSurfaceVariant,
                                   ),
                                 ),
                               ),
                               IconButton(
                                 onPressed: () => _selectTime(context),
                                 icon: const Icon(Icons.add),
-                                color: AppColors.primary,
+                                color: colorScheme.primary,
                               ),
                             ],
                           ),
@@ -602,7 +582,7 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: colorScheme.surfaceContainerLowest,
                       ),
                     ),
                     const SizedBox(height: 24),
@@ -613,13 +593,18 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
+                        color: colorScheme.surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: _iconColors.map((color) {
                           final isSelected = color == _selectedIconColor;
+                          final iconForeground =
+                              ThemeData.estimateBrightnessForColor(Color(color)) ==
+                                      Brightness.dark
+                                  ? Colors.white
+                                  : Colors.black87;
                           return GestureDetector(
                             onTap: () {
                               setState(() => _selectedIconColor = color);
@@ -631,13 +616,13 @@ class _EditMedicineScreenState extends State<EditMedicineScreen> {
                                 color: Color(color),
                                 shape: BoxShape.circle,
                                 border: isSelected
-                                    ? Border.all(color: AppColors.primary, width: 3)
+                                    ? Border.all(color: colorScheme.primary, width: 3)
                                     : null,
                               ),
                               child: isSelected
-                                  ? const Icon(
+                                  ? Icon(
                                       Icons.check,
-                                      color: Colors.white,
+                                      color: iconForeground,
                                       size: 20,
                                     )
                                   : null,
