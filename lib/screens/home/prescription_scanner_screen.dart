@@ -315,517 +315,37 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
     required int totalSteps,
     required bool allowSkip,
   }) async {
-    final nameCtrl = TextEditingController(text: item.name);
-    final dosageCtrl = TextEditingController(
-      text: item.dosage.isEmpty ? '1 tablet' : item.dosage,
-    );
-
-    String frequency = const {
-      'Daily',
-      'Weekly',
-      'Monthly',
-      'As Needed',
-    }.contains(item.frequency)
-        ? item.frequency
-        : 'Daily';
-
-    List<String> times = item.reminderTimes.isNotEmpty
-        ? List<String>.from(item.reminderTimes)
-        : (frequency == 'As Needed' ? <String>[] : <String>['09:00']);
-
-    final timesCtrl = TextEditingController(text: times.join(', '));
-    final weekdays = item.reminderWeekdays.isNotEmpty
-        ? List<int>.from(item.reminderWeekdays)
-        : <int>[DateTime.now().weekday];
-
-    int selectedDuration = item.durationDays ?? 7;
-    final durationCtrl = TextEditingController(
-      text: selectedDuration.toString(),
-    );
-
-    int computeSuggestedStock(String freq, List<String> tList, int days) {
-      if (freq == 'As Needed') return 10;
-      final dosesPerCycle = tList.isEmpty ? 1 : tList.length;
-      final raw = switch (freq) {
-        'Weekly' => ((days / 7).ceil() * weekdays.length * dosesPerCycle),
-        'Monthly' => ((days / 30).ceil() * dosesPerCycle),
-        _ => days * dosesPerCycle,
-      };
-      return raw.clamp(1, 500);
-    }
-
-    var userEditedStock = item.quantity != null;
-    final initialStock =
-        item.quantity ?? computeSuggestedStock(frequency, times, selectedDuration);
-    final quantityCtrl = TextEditingController(text: initialStock.toString());
-    final notesCtrl = TextEditingController(text: item.notes);
-    final priceCtrl = TextEditingController(
-      text: item.estimatedPricePkr.toStringAsFixed(0),
-    );
-
-    String? sheetError;
-    List<String> resolvedTimes = List<String>.from(times);
-
-    String activePresetKey() {
-      if (frequency == 'As Needed') return 'as_needed';
-      if (frequency == 'Weekly') return 'weekly';
-      if (frequency == 'Monthly') return 'monthly';
-      if (times.length == 2) return 'twice';
-      if (times.length >= 3) return 'thrice';
-      return 'once';
-    }
-
-    final outcome = await showModalBottomSheet<_SheetOutcome>(
+    final result = await showModalBottomSheet<
+      ({_SheetOutcome outcome, _EditedMedicineValues? values})
+    >(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          final colorScheme = Theme.of(ctx).colorScheme;
-          final currentPreset = activePresetKey();
-
-          void syncStockIfAuto() {
-            if (!userEditedStock) {
-              final d = int.tryParse(durationCtrl.text.trim()) ?? selectedDuration;
-              final parsedT =
-                  AiAgentService.parseFlexibleTimes(timesCtrl.text.trim()) ??
-                  times;
-              quantityCtrl.text = computeSuggestedStock(
-                frequency,
-                parsedT,
-                d,
-              ).toString();
-            }
-          }
-
-          void applyFrequencyPreset(String preset) {
-            setSheetState(() {
-              switch (preset) {
-                case 'once':
-                  frequency = 'Daily';
-                  times = ['09:00'];
-                case 'twice':
-                  frequency = 'Daily';
-                  times = ['09:00', '21:00'];
-                case 'thrice':
-                  frequency = 'Daily';
-                  times = ['08:00', '14:00', '20:00'];
-                case 'weekly':
-                  frequency = 'Weekly';
-                  if (times.isEmpty) times = ['09:00'];
-                  if (weekdays.isEmpty) weekdays.add(DateTime.now().weekday);
-                case 'monthly':
-                  frequency = 'Monthly';
-                  if (times.isEmpty) times = ['09:00'];
-                case 'as_needed':
-                  frequency = 'As Needed';
-                  times = [];
-              }
-              timesCtrl.text = times.join(', ');
-              sheetError = null;
-              syncStockIfAuto();
-            });
-          }
-
-          Future<void> pickAdditionalTime() async {
-            final picked = await showTimePicker(
-              context: ctx,
-              initialTime: const TimeOfDay(hour: 9, minute: 0),
-            );
-            if (picked == null) return;
-            final formatted =
-                '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-            setSheetState(() {
-              final current =
-                  AiAgentService.parseFlexibleTimes(timesCtrl.text.trim()) ??
-                  List<String>.from(times);
-              if (!current.contains(formatted) &&
-                  current.length < AppPolicy.maxReminderTimes) {
-                current.add(formatted);
-                current.sort();
-              }
-              times = current;
-              timesCtrl.text = times.join(', ');
-              sheetError = null;
-              syncStockIfAuto();
-            });
-          }
-
-          return Padding(
-            padding: EdgeInsets.only(
-              left: 20,
-              right: 20,
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.smart_toy_outlined,
-                        color: colorScheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          totalSteps > 1
-                              ? 'Medicine ${stepIndex + 1} of $totalSteps: ${item.name.isEmpty ? "Confirm Medicine" : item.name}'
-                              : 'Schedule ${item.name.isEmpty ? "Medicine" : item.name}',
-                          style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (item.formula.isNotEmpty || item.estimatedPricePkr > 0) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: colorScheme.secondaryContainer.withValues(
-                          alpha: 0.65,
-                        ),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        [
-                          if (item.formula.isNotEmpty)
-                            'Formula: ${item.formula}',
-                          if (item.estimatedPricePkr > 0)
-                            'Est. Rs. ${item.estimatedPricePkr.toStringAsFixed(0)}',
-                        ].join('  •  '),
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: colorScheme.onSecondaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-
-                  // 1. Name & Dosage row
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: TextField(
-                          controller: nameCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Medicine Name',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 2,
-                        child: TextField(
-                          controller: dosageCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Dosage',
-                            hintText: '500mg / 1 tab',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-
-                  // 2. Frequency quick-select
-                  Text(
-                    '1. How often will you take it?',
-                    style: Theme.of(ctx).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final entry in const [
-                        ('once', 'Once Daily'),
-                        ('twice', 'Twice Daily'),
-                        ('thrice', '3x Daily'),
-                        ('weekly', 'Weekly'),
-                        ('monthly', 'Monthly'),
-                        ('as_needed', 'As Needed'),
-                      ])
-                        ChoiceChip(
-                          label: Text(entry.$2),
-                          selected: currentPreset == entry.$1,
-                          onSelected: (_) => applyFrequencyPreset(entry.$1),
-                        ),
-                    ],
-                  ),
-
-                  if (frequency == 'Weekly') ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      'Which days of the week?',
-                      style: Theme.of(ctx).textTheme.labelLarge,
-                    ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 4,
-                      children: _weekdayLabels.indexed.map((entry) {
-                        final weekday = entry.$1 + 1;
-                        return FilterChip(
-                          label: Text(entry.$2),
-                          selected: weekdays.contains(weekday),
-                          onSelected: (selected) {
-                            setSheetState(() {
-                              if (selected) {
-                                weekdays.add(weekday);
-                              } else {
-                                weekdays.remove(weekday);
-                              }
-                              weekdays.sort();
-                              syncStockIfAuto();
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ],
-
-                  if (frequency != 'As Needed') ...[
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '2. Reminder time(s)',
-                          style: Theme.of(ctx).textTheme.labelLarge,
-                        ),
-                        TextButton.icon(
-                          onPressed: pickAdditionalTime,
-                          icon: const Icon(Icons.access_time, size: 16),
-                          label: const Text('Pick time'),
-                        ),
-                      ],
-                    ),
-                    TextField(
-                      controller: timesCtrl,
-                      onChanged: (val) {
-                        final parsed = AiAgentService.parseFlexibleTimes(val);
-                        if (parsed != null && parsed.isNotEmpty) {
-                          setSheetState(() {
-                            times = parsed;
-                            syncStockIfAuto();
-                          });
-                        }
-                      },
-                      decoration: const InputDecoration(
-                        hintText: 'e.g. 09:00, 21:00 or 8am, 8pm',
-                        isDense: true,
-                      ),
-                    ),
-                  ],
-
-                  const SizedBox(height: 14),
-                  Text(
-                    frequency == 'As Needed'
-                        ? '2. Duration & starting stock'
-                        : '3. For how many days & starting stock?',
-                    style: Theme.of(ctx).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final d in const [3, 5, 7, 14, 30])
-                        ChoiceChip(
-                          label: Text('$d days'),
-                          selected:
-                              int.tryParse(durationCtrl.text.trim()) == d,
-                          onSelected: (_) {
-                            setSheetState(() {
-                              selectedDuration = d;
-                              durationCtrl.text = d.toString();
-                              syncStockIfAuto();
-                            });
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: durationCtrl,
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) => setSheetState(syncStockIfAuto),
-                          decoration: const InputDecoration(
-                            labelText: 'Duration (days)',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: quantityCtrl,
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) => userEditedStock = true,
-                          decoration: const InputDecoration(
-                            labelText: 'Stock (tablets/doses)',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: priceCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: 'Est. PKR',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: notesCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Instructions / Notes (optional)',
-                      isDense: true,
-                    ),
-                  ),
-
-                  if (sheetError != null) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      sheetError!,
-                      style: TextStyle(
-                        color: colorScheme.error,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      TextButton(
-                        onPressed: () =>
-                            Navigator.pop(ctx, _SheetOutcome.cancelled),
-                        child: const Text('Cancel'),
-                      ),
-                      if (allowSkip)
-                        TextButton(
-                          onPressed: () =>
-                              Navigator.pop(ctx, _SheetOutcome.skipped),
-                          child: const Text('Skip medicine'),
-                        ),
-                      const Spacer(),
-                      FilledButton.icon(
-                        onPressed: () {
-                          final parsedDuration = int.tryParse(
-                            durationCtrl.text.trim(),
-                          );
-                          final parsedQuantity = int.tryParse(
-                            quantityCtrl.text.trim(),
-                          );
-                          final parsedPrice = double.tryParse(
-                            priceCtrl.text.trim(),
-                          );
-                          final enteredTimes = timesCtrl.text.trim();
-                          final parsedTimes =
-                              frequency == 'As Needed' && enteredTimes.isEmpty
-                              ? <String>[]
-                              : (AiAgentService.parseFlexibleTimes(
-                                      enteredTimes,
-                                    ) ??
-                                    AppValidators.parseReminderTimes(
-                                      enteredTimes,
-                                    ));
-
-                          String? error;
-                          if (nameCtrl.text.trim().isEmpty) {
-                            error = 'Enter the medicine name.';
-                          } else if (dosageCtrl.text.trim().isEmpty) {
-                            error =
-                                'Enter the dosage (e.g. 500mg or 1 tablet).';
-                          } else if (frequency == 'Weekly' &&
-                              weekdays.isEmpty) {
-                            error = 'Select at least one day of the week.';
-                          } else if (parsedTimes == null ||
-                              (frequency != 'As Needed' &&
-                                  parsedTimes.isEmpty) ||
-                              parsedTimes.length > AppPolicy.maxReminderTimes) {
-                            error =
-                                'Enter valid reminder times (e.g. 09:00, 21:00 or 8am, 8pm).';
-                          } else if (parsedDuration == null ||
-                              parsedDuration < 1 ||
-                              parsedDuration > 365) {
-                            error = 'Enter duration between 1 and 365 days.';
-                          } else if (parsedQuantity == null ||
-                              parsedQuantity < 0 ||
-                              parsedQuantity > 500) {
-                            error =
-                                'Enter stock quantity between 0 and 500.';
-                          } else if (parsedPrice == null || parsedPrice < 0) {
-                            error = 'Enter a valid PKR price (0 or more).';
-                          }
-
-                          if (error != null) {
-                            setSheetState(() => sheetError = error);
-                            return;
-                          }
-                          resolvedTimes = parsedTimes ?? const <String>[];
-                          Navigator.pop(ctx, _SheetOutcome.saved);
-                        },
-                        icon: Icon(
-                          stepIndex < totalSteps - 1
-                              ? Icons.arrow_forward
-                              : Icons.check_circle_outline,
-                        ),
-                        label: Text(
-                          stepIndex < totalSteps - 1
-                              ? 'Next (${stepIndex + 2}/$totalSteps)'
-                              : (totalSteps > 1
-                                    ? 'Add All to Schedule'
-                                    : 'Add to Schedule'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+      builder: (_) => _AgenticScheduleSheet(
+        item: item,
+        stepIndex: stepIndex,
+        totalSteps: totalSteps,
+        allowSkip: allowSkip,
+        weekdayLabels: _weekdayLabels,
       ),
     );
 
-    if (outcome == _SheetOutcome.saved && mounted) {
+    if (result != null &&
+        result.outcome == _SheetOutcome.saved &&
+        result.values != null &&
+        mounted) {
+      final v = result.values!;
       setState(() {
-        item.name = nameCtrl.text.trim();
-        item.dosage = dosageCtrl.text.trim();
-        item.frequency = frequency;
-        item.reminderWeekdays = frequency == 'Weekly'
-            ? List<int>.from(weekdays)
-            : [];
-        item.reminderTimes = resolvedTimes;
-        item.durationDays = int.parse(durationCtrl.text.trim());
-        item.quantity = int.parse(quantityCtrl.text.trim());
-        item.notes = notesCtrl.text.trim();
-        item.estimatedPricePkr = double.parse(priceCtrl.text.trim());
+        item.name = v.name;
+        item.dosage = v.dosage;
+        item.frequency = v.frequency;
+        item.reminderWeekdays = v.reminderWeekdays;
+        item.reminderTimes = v.reminderTimes;
+        item.durationDays = v.durationDays;
+        item.quantity = v.quantity;
+        item.notes = v.notes;
+        item.estimatedPricePkr = v.estimatedPricePkr;
         item.priceUnitLabel = ScannedMedicineItem.formatPriceLabel(
           item.estimatedPricePkr,
           item.rawPriceUnit,
@@ -833,14 +353,7 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
       });
     }
 
-    nameCtrl.dispose();
-    dosageCtrl.dispose();
-    timesCtrl.dispose();
-    durationCtrl.dispose();
-    quantityCtrl.dispose();
-    notesCtrl.dispose();
-    priceCtrl.dispose();
-    return outcome ?? _SheetOutcome.cancelled;
+    return result?.outcome ?? _SheetOutcome.cancelled;
   }
 
   Future<void> _editSingleCard(ScannedMedicineItem item) async {
@@ -1469,6 +982,552 @@ class _PrescriptionScannerScreenState extends State<PrescriptionScannerScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _EditedMedicineValues {
+  final String name;
+  final String dosage;
+  final String frequency;
+  final List<int> reminderWeekdays;
+  final List<String> reminderTimes;
+  final int durationDays;
+  final int quantity;
+  final String notes;
+  final double estimatedPricePkr;
+
+  const _EditedMedicineValues({
+    required this.name,
+    required this.dosage,
+    required this.frequency,
+    required this.reminderWeekdays,
+    required this.reminderTimes,
+    required this.durationDays,
+    required this.quantity,
+    required this.notes,
+    required this.estimatedPricePkr,
+  });
+}
+
+class _AgenticScheduleSheet extends StatefulWidget {
+  final ScannedMedicineItem item;
+  final int stepIndex;
+  final int totalSteps;
+  final bool allowSkip;
+  final List<String> weekdayLabels;
+
+  const _AgenticScheduleSheet({
+    required this.item,
+    required this.stepIndex,
+    required this.totalSteps,
+    required this.allowSkip,
+    required this.weekdayLabels,
+  });
+
+  @override
+  State<_AgenticScheduleSheet> createState() => _AgenticScheduleSheetState();
+}
+
+class _AgenticScheduleSheetState extends State<_AgenticScheduleSheet> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _dosageCtrl;
+  late final TextEditingController _timesCtrl;
+  late final TextEditingController _durationCtrl;
+  late final TextEditingController _quantityCtrl;
+  late final TextEditingController _notesCtrl;
+  late final TextEditingController _priceCtrl;
+
+  late String _frequency;
+  late List<String> _times;
+  late List<int> _weekdays;
+  late int _selectedDuration;
+  late bool _userEditedStock;
+  String? _sheetError;
+
+  @override
+  void initState() {
+    super.initState();
+    final item = widget.item;
+    _nameCtrl = TextEditingController(text: item.name);
+    _dosageCtrl = TextEditingController(
+      text: item.dosage.isEmpty ? '1 tablet' : item.dosage,
+    );
+    _frequency = const {
+      'Daily',
+      'Weekly',
+      'Monthly',
+      'As Needed',
+    }.contains(item.frequency)
+        ? item.frequency
+        : 'Daily';
+    _times = item.reminderTimes.isNotEmpty
+        ? List<String>.from(item.reminderTimes)
+        : (_frequency == 'As Needed' ? <String>[] : <String>['09:00']);
+    _timesCtrl = TextEditingController(text: _times.join(', '));
+    _weekdays = item.reminderWeekdays.isNotEmpty
+        ? List<int>.from(item.reminderWeekdays)
+        : <int>[DateTime.now().weekday];
+    _selectedDuration = item.durationDays ?? 7;
+    _durationCtrl = TextEditingController(text: _selectedDuration.toString());
+    _userEditedStock = item.quantity != null;
+    final initialStock =
+        item.quantity ?? _computeSuggestedStock(_frequency, _times, _selectedDuration);
+    _quantityCtrl = TextEditingController(text: initialStock.toString());
+    _notesCtrl = TextEditingController(text: item.notes);
+    _priceCtrl = TextEditingController(
+      text: item.estimatedPricePkr.toStringAsFixed(0),
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _dosageCtrl.dispose();
+    _timesCtrl.dispose();
+    _durationCtrl.dispose();
+    _quantityCtrl.dispose();
+    _notesCtrl.dispose();
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  int _computeSuggestedStock(String freq, List<String> tList, int days) {
+    if (freq == 'As Needed') return 10;
+    final dosesPerCycle = tList.isEmpty ? 1 : tList.length;
+    final raw = switch (freq) {
+      'Weekly' => ((days / 7).ceil() * _weekdays.length * dosesPerCycle),
+      'Monthly' => ((days / 30).ceil() * dosesPerCycle),
+      _ => days * dosesPerCycle,
+    };
+    return raw.clamp(1, 500);
+  }
+
+  String _activePresetKey() {
+    if (_frequency == 'As Needed') return 'as_needed';
+    if (_frequency == 'Weekly') return 'weekly';
+    if (_frequency == 'Monthly') return 'monthly';
+    if (_times.length == 2) return 'twice';
+    if (_times.length >= 3) return 'thrice';
+    return 'once';
+  }
+
+  void _syncStockIfAuto() {
+    if (!_userEditedStock) {
+      final d = int.tryParse(_durationCtrl.text.trim()) ?? _selectedDuration;
+      final parsedT =
+          AiAgentService.parseFlexibleTimes(_timesCtrl.text.trim()) ?? _times;
+      _quantityCtrl.text = _computeSuggestedStock(_frequency, parsedT, d).toString();
+    }
+  }
+
+  void _applyFrequencyPreset(String preset) {
+    setState(() {
+      switch (preset) {
+        case 'once':
+          _frequency = 'Daily';
+          _times = ['09:00'];
+        case 'twice':
+          _frequency = 'Daily';
+          _times = ['09:00', '21:00'];
+        case 'thrice':
+          _frequency = 'Daily';
+          _times = ['08:00', '14:00', '20:00'];
+        case 'weekly':
+          _frequency = 'Weekly';
+          if (_times.isEmpty) _times = ['09:00'];
+          if (_weekdays.isEmpty) _weekdays.add(DateTime.now().weekday);
+        case 'monthly':
+          _frequency = 'Monthly';
+          if (_times.isEmpty) _times = ['09:00'];
+        case 'as_needed':
+          _frequency = 'As Needed';
+          _times = [];
+      }
+      _timesCtrl.text = _times.join(', ');
+      _sheetError = null;
+      _syncStockIfAuto();
+    });
+  }
+
+  Future<void> _pickAdditionalTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: const TimeOfDay(hour: 9, minute: 0),
+    );
+    if (picked == null || !mounted) return;
+    final formatted =
+        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+    setState(() {
+      final current =
+          AiAgentService.parseFlexibleTimes(_timesCtrl.text.trim()) ??
+          List<String>.from(_times);
+      if (!current.contains(formatted) &&
+          current.length < AppPolicy.maxReminderTimes) {
+        current.add(formatted);
+        current.sort();
+      }
+      _times = current;
+      _timesCtrl.text = _times.join(', ');
+      _sheetError = null;
+      _syncStockIfAuto();
+    });
+  }
+
+  void _submit() {
+    final parsedDuration = int.tryParse(_durationCtrl.text.trim());
+    final parsedQuantity = int.tryParse(_quantityCtrl.text.trim());
+    final parsedPrice = double.tryParse(_priceCtrl.text.trim());
+    final enteredTimes = _timesCtrl.text.trim();
+    final parsedTimes = _frequency == 'As Needed' && enteredTimes.isEmpty
+        ? <String>[]
+        : (AiAgentService.parseFlexibleTimes(enteredTimes) ??
+              AppValidators.parseReminderTimes(enteredTimes));
+
+    String? error;
+    if (_nameCtrl.text.trim().isEmpty) {
+      error = 'Enter the medicine name.';
+    } else if (_dosageCtrl.text.trim().isEmpty) {
+      error = 'Enter the dosage (e.g. 500mg or 1 tablet).';
+    } else if (_frequency == 'Weekly' && _weekdays.isEmpty) {
+      error = 'Select at least one day of the week.';
+    } else if (parsedTimes == null ||
+        (_frequency != 'As Needed' && parsedTimes.isEmpty) ||
+        parsedTimes.length > AppPolicy.maxReminderTimes) {
+      error = 'Enter valid reminder times (e.g. 09:00, 21:00 or 8am, 8pm).';
+    } else if (parsedDuration == null ||
+        parsedDuration < 1 ||
+        parsedDuration > 365) {
+      error = 'Enter duration between 1 and 365 days.';
+    } else if (parsedQuantity == null ||
+        parsedQuantity < 0 ||
+        parsedQuantity > 500) {
+      error = 'Enter stock quantity between 0 and 500.';
+    } else if (parsedPrice == null || parsedPrice < 0) {
+      error = 'Enter a valid PKR price (0 or more).';
+    }
+
+    if (error != null) {
+      setState(() => _sheetError = error);
+      return;
+    }
+
+    Navigator.pop(
+      context,
+      (
+        outcome: _SheetOutcome.saved,
+        values: _EditedMedicineValues(
+          name: _nameCtrl.text.trim(),
+          dosage: _dosageCtrl.text.trim(),
+          frequency: _frequency,
+          reminderWeekdays: _frequency == 'Weekly'
+              ? List<int>.from(_weekdays)
+              : const <int>[],
+          reminderTimes: parsedTimes ?? const <String>[],
+          durationDays: parsedDuration!,
+          quantity: parsedQuantity!,
+          notes: _notesCtrl.text.trim(),
+          estimatedPricePkr: parsedPrice!,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final currentPreset = _activePresetKey();
+    final item = widget.item;
+
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.smart_toy_outlined, color: colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.totalSteps > 1
+                        ? 'Medicine ${widget.stepIndex + 1} of ${widget.totalSteps}: ${item.name.isEmpty ? "Confirm Medicine" : item.name}'
+                        : 'Schedule ${item.name.isEmpty ? "Medicine" : item.name}',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (item.formula.isNotEmpty || item.estimatedPricePkr > 0) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: colorScheme.secondaryContainer.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  [
+                    if (item.formula.isNotEmpty) 'Formula: ${item.formula}',
+                    if (item.estimatedPricePkr > 0)
+                      'Est. Rs. ${item.estimatedPricePkr.toStringAsFixed(0)}',
+                  ].join('  •  '),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSecondaryContainer,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Medicine Name',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _dosageCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Dosage',
+                      hintText: '500mg / 1 tab',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              '1. How often will you take it?',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final entry in const [
+                  ('once', 'Once Daily'),
+                  ('twice', 'Twice Daily'),
+                  ('thrice', '3x Daily'),
+                  ('weekly', 'Weekly'),
+                  ('monthly', 'Monthly'),
+                  ('as_needed', 'As Needed'),
+                ])
+                  ChoiceChip(
+                    label: Text(entry.$2),
+                    selected: currentPreset == entry.$1,
+                    onSelected: (_) => _applyFrequencyPreset(entry.$1),
+                  ),
+              ],
+            ),
+            if (_frequency == 'Weekly') ...[
+              const SizedBox(height: 12),
+              Text(
+                'Which days of the week?',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 4,
+                children: widget.weekdayLabels.indexed.map((entry) {
+                  final weekday = entry.$1 + 1;
+                  return FilterChip(
+                    label: Text(entry.$2),
+                    selected: _weekdays.contains(weekday),
+                    onSelected: (selected) {
+                      setState(() {
+                        if (selected) {
+                          _weekdays.add(weekday);
+                        } else {
+                          _weekdays.remove(weekday);
+                        }
+                        _weekdays.sort();
+                        _syncStockIfAuto();
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
+            if (_frequency != 'As Needed') ...[
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '2. Reminder time(s)',
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  TextButton.icon(
+                    onPressed: _pickAdditionalTime,
+                    icon: const Icon(Icons.access_time, size: 16),
+                    label: const Text('Pick time'),
+                  ),
+                ],
+              ),
+              TextField(
+                controller: _timesCtrl,
+                onChanged: (val) {
+                  final parsed = AiAgentService.parseFlexibleTimes(val);
+                  if (parsed != null && parsed.isNotEmpty) {
+                    setState(() {
+                      _times = parsed;
+                      _syncStockIfAuto();
+                    });
+                  }
+                },
+                decoration: const InputDecoration(
+                  hintText: 'e.g. 09:00, 21:00 or 8am, 8pm',
+                  isDense: true,
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Text(
+              _frequency == 'As Needed'
+                  ? '2. Duration & starting stock'
+                  : '3. For how many days & starting stock?',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final d in const [3, 5, 7, 14, 30])
+                  ChoiceChip(
+                    label: Text('$d days'),
+                    selected: int.tryParse(_durationCtrl.text.trim()) == d,
+                    onSelected: (_) {
+                      setState(() {
+                        _selectedDuration = d;
+                        _durationCtrl.text = d.toString();
+                        _syncStockIfAuto();
+                      });
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _durationCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(_syncStockIfAuto),
+                    decoration: const InputDecoration(
+                      labelText: 'Duration (days)',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _quantityCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => _userEditedStock = true,
+                    decoration: const InputDecoration(
+                      labelText: 'Stock (tablets/doses)',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _priceCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Est. PKR',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _notesCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Instructions / Notes (optional)',
+                isDense: true,
+              ),
+            ),
+            if (_sheetError != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _sheetError!,
+                style: TextStyle(
+                  color: colorScheme.error,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(
+                    context,
+                    (outcome: _SheetOutcome.cancelled, values: null),
+                  ),
+                  child: const Text('Cancel'),
+                ),
+                if (widget.allowSkip)
+                  TextButton(
+                    onPressed: () => Navigator.pop(
+                      context,
+                      (outcome: _SheetOutcome.skipped, values: null),
+                    ),
+                    child: const Text('Skip medicine'),
+                  ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: _submit,
+                  icon: Icon(
+                    widget.stepIndex < widget.totalSteps - 1
+                        ? Icons.arrow_forward
+                        : Icons.check_circle_outline,
+                  ),
+                  label: Text(
+                    widget.stepIndex < widget.totalSteps - 1
+                        ? 'Next (${widget.stepIndex + 2}/${widget.totalSteps})'
+                        : (widget.totalSteps > 1
+                              ? 'Add All to Schedule'
+                              : 'Add to Schedule'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
