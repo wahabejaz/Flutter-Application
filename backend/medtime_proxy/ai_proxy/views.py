@@ -76,7 +76,7 @@ class AssistantView(AIProxyView):
 
 PRESCRIPTION_PROMPT = '''Analyze this medical image (single medicine packaging OR doctor's prescription) and return ONLY valid JSON:
 {"documentType":"medicine|prescription","summary":"...","notes":"...","medicines":[{"name":"...","formula":"Active generic ingredient(s)","commonUse":"Short 1-line purpose","dosage":"...","frequency":"Daily|Weekly|Monthly|As Needed|Unknown","reminderTimes":["09:00"],"reminderWeekdays":[],"durationDays":null,"quantity":null,"notes":"...","estimatedPricePkr":45,"priceUnit":"per strip (10 tablets)"}]}
-Extract active generic formula, commonUse, and approximate Pakistani retail price in PKR. Translate visible prescription shorthand (OD->Daily ["09:00"], BD->Daily ["09:00","21:00"], TDS->Daily ["08:00","14:00","20:00"], HS->Daily ["22:00"], SOS/PRN->As Needed [], x N days->durationDays: N). Leave frequency "Unknown", reminderTimes [], and durationDays/quantity null when not visible on the image.'''
+Extract active generic formula, commonUse, and approximate Pakistani retail price in PKR. Translate visible prescription shorthand (OD->Daily ["09:00"], BD->Daily ["09:00","21:00"], TDS->Daily ["08:00","14:00","20:00"], HS->Daily ["22:00"], SOS/PRN->As Needed [], x N days->durationDays: N). Never infer dosage, frequency, reminder times, weekdays, treatment duration, or quantity when not visible on the image: use "Unknown" for frequency, [] for reminderTimes/reminderWeekdays, and null for durationDays/quantity.'''
 
 
 class PrescriptionView(AIProxyView):

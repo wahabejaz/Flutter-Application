@@ -1053,7 +1053,7 @@ Rules:
         ? null
         : systemParts.join('\n\n');
 
-    Object? lastError;
+    AIBackendException? lastError;
 
     Future<String?> tryGemini() async {
       if (geminiKey == null) return null;
@@ -1111,7 +1111,8 @@ Rules:
       if (geminiResult != null) return geminiResult;
     }
 
-    if (lastError is AIBackendException) throw lastError;
+    final err = lastError;
+    if (err != null) throw err;
     throw const AIBackendException(AiConfigService.backendConfigurationHint);
   }
 
@@ -1122,7 +1123,7 @@ Rules:
     final openRouterKey = _effectiveOpenRouterKey;
     final geminiKey = _effectiveGeminiKey;
     final base64Image = base64Encode(imageBytes);
-    Object? lastError;
+    AIBackendException? lastError;
 
     Future<String?> tryGemini() async {
       if (geminiKey == null) return null;
@@ -1200,7 +1201,8 @@ Rules:
       if (geminiResult != null) return geminiResult;
     }
 
-    if (lastError is AIBackendException) throw lastError;
+    final err = lastError;
+    if (err != null) throw err;
     throw const AIBackendException(AiConfigService.backendConfigurationHint);
   }
 
