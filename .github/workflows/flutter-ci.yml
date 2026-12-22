@@ -79,11 +79,39 @@ jobs:
           EOF
           fi
 
-      - name: Build Debug APK
+      - name: Configure Android Release Signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/release.jks
+            echo "ANDROID_KEYSTORE_PATH=/tmp/release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore /tmp/release.jks \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias medtime \
+              -storepass medtime-release \
+              -keypass medtime-release \
+              -dname "CN=MedTime, OU=CS, O=IIUI, L=Islamabad, C=PK"
+            echo "ANDROID_KEYSTORE_PATH=/tmp/release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=medtime-release" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=medtime" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=medtime-release" >> "$GITHUB_ENV"
+          fi
+          echo "ANDROID_RELEASE_BUILD=true" >> "$GITHUB_ENV"
+
+      - name: Build Release APK
         shell: bash
         run: |
           set -o pipefail
-          if ! flutter build apk --debug \
+          if ! flutter build apk --release \
             --dart-define=AI_BACKEND_URL="${{ vars.AI_BACKEND_URL }}" \
             --dart-define=OPENROUTER_API_KEY="${{ secrets.OPENROUTER_API_KEY }}" \
             --dart-define=GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
@@ -93,11 +121,11 @@ jobs:
             exit 1
           fi
 
-      - name: Upload Debug APK
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: medicine-reminder-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: medicine-reminder-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 14
 
       - name: Publish Latest Release with APK
@@ -106,6 +134,6 @@ jobs:
         with:
           tag_name: v1.1-build-${{ github.run_number }}
           name: Medicine Reminder v1.1 (Build ${{ github.run_number }})
-          body: Automated debug APK build from `main` (commit `${{ github.sha }}`).
-          files: build/app/outputs/flutter-apk/app-debug.apk
+          body: Automated production release APK build from `main` (commit `${{ github.sha }}`).
+          files: build/app/outputs/flutter-apk/app-release.apk
           make_latest: true
