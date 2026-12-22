@@ -117,6 +117,12 @@ class AiConfigService {
 
   bool get isBackendConfigured => effectiveBackendUrl.isNotEmpty;
 
+  /// True when the user explicitly saved a Gemini key without saving a custom
+  /// OpenRouter key, so direct calls should try their Gemini key before any
+  /// built-in `--dart-define` OpenRouter key.
+  bool get preferCustomGeminiKey =>
+      _customGeminiKey != null && _customOpenRouterKey == null;
+
   bool get hasDirectProviderKey =>
       openRouterApiKey != null || geminiApiKey != null;
 

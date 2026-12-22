@@ -3,40 +3,48 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../services/ai_agent_service.dart';
+import '../../services/ai_chat_history_service.dart';
 import '../../services/ai_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/reminder_scheduler.dart';
 import '../../widgets/ai_config_dialog.dart';
 
-/// Chat message model for [AiAssistantScreen].
-class _ChatMessage {
-  final String role; // 'user' or 'assistant'
-  final String text;
-  final String? actionNote; // Shown when the agent executes an action
-
-  const _ChatMessage({
-    required this.role,
-    required this.text,
-    this.actionNote,
-  });
-}
-
 /// Conversational AI Medication Assistant.
 ///
 /// Reads live SQLite medicines, today's schedules, adherence, and stock via
-/// [AiAgentService], answers medicine questions, and can mark pending doses
-/// as taken when asked.
+/// [AiAgentService], answers medicine questions, executes agentic actions
+/// (adding medicines, marking doses taken, updating stock, removing medicines),
+/// and persists conversation history per user across navigation.
 class AiAssistantScreen extends StatefulWidget {
-  const AiAssistantScreen({super.key});
+  final String? initialPrompt;
+
+  const AiAssistantScreen({super.key, this.initialPrompt});
 
   @override
   State<AiAssistantScreen> createState() => _AiAssistantScreenState();
 }
 
 class _AiAssistantScreenState extends State<AiAssistantScreen> {
+  static const AiChatMessage _welcomeMessage = AiChatMessage(
+    role: 'assistant',
+    text:
+        'Hi! I am your AI Medication Assistant. Ask me about any medicine, '
+        'check today\'s schedule, tell me to add a new medicine (for example: '
+        '"Add Panadol 500mg daily at 09:00"), update stock, or mark a dose as taken.',
+  );
+
+  static const List<String> _quickPrompts = [
+    'Am I on schedule today?',
+    'Add Panadol 500mg daily at 09:00',
+    'What is my next dose?',
+    'Mark my next dose as taken',
+    'Any low stock refills?',
+  ];
+
   final TextEditingController _inputController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final AIService _aiService = AIService();
+  final AiChatHistoryService _historyService = AiChatHistoryService();
 
   late final AiAgentService _agentService;
   AiAppContext? _appContext;
@@ -45,29 +53,19 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   bool _didModifySchedule = false;
   bool _hasDataTransferConsent = false;
 
-  final List<_ChatMessage> _messages = [
-    const _ChatMessage(
-      role: 'assistant',
-      text: 'Hi! I am your AI Medication Assistant. Ask me about any medicine, '
-          'check if you are on schedule today, or tell me to mark a pending dose as taken.',
-    ),
-  ];
-
-  static const List<String> _quickPrompts = [
-    'Am I on schedule today?',
-    'What is my next dose?',
-    'Mark my next dose as taken',
-    'Any low stock refills?',
-  ];
+  final List<AiChatMessage> _messages = [_welcomeMessage];
 
   @override
   void initState() {
     super.initState();
-    final notificationService = Provider.of<NotificationService>(context, listen: false);
+    final notificationService = Provider.of<NotificationService>(
+      context,
+      listen: false,
+    );
     _agentService = AiAgentService(
       scheduler: ReminderScheduler(notificationService: notificationService),
     );
-    _refreshContext();
+    _initializeAssistant();
   }
 
   @override
@@ -77,13 +75,86 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
     super.dispose();
   }
 
+  Future<void> _initializeAssistant() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null) {
+      final savedMessages = await _historyService.loadMessages(uid);
+      final savedConsent = await _historyService.hasTransferConsent(uid);
+      if (mounted) {
+        setState(() {
+          _hasDataTransferConsent = savedConsent;
+          _messages
+            ..clear()
+            ..add(_welcomeMessage)
+            ..addAll(savedMessages);
+        });
+        if (savedMessages.isNotEmpty) {
+          _scrollToBottom();
+        }
+      }
+    }
+    await _refreshContext();
+    final prompt = widget.initialPrompt?.trim();
+    if (prompt != null && prompt.isNotEmpty && mounted) {
+      _inputController.text = prompt;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _sendMessage(prompt);
+        }
+      });
+    }
+  }
+
+  Future<void> _persistConversation(String uid) async {
+    // Store all user/assistant turns after the static welcome message.
+    final toSave = _messages.length > 1
+        ? _messages.sublist(1)
+        : const <AiChatMessage>[];
+    await _historyService.saveMessages(uid, toSave);
+  }
+
+  Future<void> _confirmClearChat() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || _messages.length <= 1 || _isSending) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Clear chat history?'),
+        content: const Text(
+          'This will clear your saved conversation messages with the AI Assistant on this device. Your scheduled medicines will not be affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Clear chat'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      await _historyService.clearHistory(uid);
+      if (!mounted) return;
+      setState(() {
+        _messages
+          ..clear()
+          ..add(_welcomeMessage);
+      });
+    }
+  }
+
   Future<void> _refreshContext() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) {
       if (mounted) setState(() => _loadingContext = false);
       return;
     }
-    setState(() => _loadingContext = true);
+    if (mounted) setState(() => _loadingContext = true);
     try {
       final ctx = await _agentService.loadContext(uid);
       if (mounted) {
@@ -92,7 +163,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
           _loadingContext = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _loadingContext = false);
       }
@@ -128,20 +199,27 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       );
       if (consent != true || !mounted) return;
       _hasDataTransferConsent = true;
+      await _historyService.setTransferConsent(uid, true);
     }
 
-    if (presetText == null) _inputController.clear();
+    _inputController.clear();
 
     setState(() {
-      _messages.add(_ChatMessage(role: 'user', text: text));
+      _messages.add(AiChatMessage(role: 'user', text: text));
       _isSending = true;
     });
+    await _persistConversation(uid);
     _scrollToBottom();
 
     try {
       final ctx = _appContext ?? await _agentService.loadContext(uid);
-      final chatHistory = _messages
-          .where((m) => m != _messages.last)
+      // Exclude the initial static welcome banner and the current user message
+      final priorTurns = _messages.length > 2
+          ? _messages.sublist(1, _messages.length - 1)
+          : const <AiChatMessage>[];
+      final startIdx = priorTurns.length > 10 ? priorTurns.length - 10 : 0;
+      final chatHistory = priorTurns
+          .sublist(startIdx)
           .map((m) => {'role': m.role, 'content': m.text})
           .toList();
 
@@ -152,13 +230,14 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       );
 
       String? actionNote;
-      if (response.action != null && response.action!.type == 'mark_dose_taken') {
-        final result = await _agentService.markPendingDoseAsTaken(
+      var actionSucceeded = true;
+      if (response.actions.isNotEmpty) {
+        final result = await _agentService.executeActions(
           uid: uid,
-          scheduleId: response.action!.scheduleId,
-          medicineName: response.action!.medicineName,
+          actions: response.actions,
         );
         actionNote = result.message;
+        actionSucceeded = result.success;
         if (result.success) {
           _didModifySchedule = true;
           await _refreshContext();
@@ -168,28 +247,31 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
       if (!mounted) return;
       setState(() {
         _messages.add(
-          _ChatMessage(
+          AiChatMessage(
             role: 'assistant',
             text: response.reply.isEmpty && actionNote != null
                 ? actionNote
                 : response.reply,
             actionNote: response.reply.isNotEmpty ? actionNote : null,
+            actionSucceeded: actionSucceeded,
           ),
         );
         _isSending = false;
       });
+      await _persistConversation(uid);
       _scrollToBottom();
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _messages.add(
-          _ChatMessage(
+          AiChatMessage(
             role: 'assistant',
             text: 'Sorry, something went wrong: $e',
           ),
         );
         _isSending = false;
       });
+      await _persistConversation(uid);
       _scrollToBottom();
     }
   }
@@ -227,6 +309,13 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
               onPressed: () => showAiConfigDialog(context),
             ),
             IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: 'Clear chat history',
+              onPressed: _messages.length > 1 && !_isSending
+                  ? _confirmClearChat
+                  : null,
+            ),
+            IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh schedule data',
               onPressed: _refreshContext,
@@ -242,16 +331,21 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
               color: colorScheme.primaryContainer.withValues(alpha: 0.45),
               child: Row(
                 children: [
-                  Icon(Icons.smart_toy_outlined, size: 18, color: colorScheme.primary),
+                  Icon(
+                    Icons.smart_toy_outlined,
+                    size: 18,
+                    color: colorScheme.primary,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       _loadingContext
                           ? 'Reading your schedule...'
-                          : (_appContext?.quickSummary ?? 'Schedule unavailable'),
+                          : (_appContext?.quickSummary ??
+                                'Schedule unavailable'),
                       style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                            color: colorScheme.onSurface,
-                          ),
+                        color: colorScheme.onSurface,
+                      ),
                     ),
                   ),
                 ],
@@ -292,7 +386,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                   final msg = _messages[index];
                   final isUser = msg.role == 'user';
                   return Align(
-                    alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+                    alignment: isUser
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
                     child: Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(12),
@@ -324,16 +420,22 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                 vertical: 6,
                               ),
                               decoration: BoxDecoration(
-                                color: colorScheme.secondaryContainer,
+                                color: msg.actionSucceeded
+                                    ? colorScheme.secondaryContainer
+                                    : colorScheme.errorContainer,
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
-                                    Icons.check_circle_outline,
+                                    msg.actionSucceeded
+                                        ? Icons.check_circle_outline
+                                        : Icons.info_outline,
                                     size: 16,
-                                    color: colorScheme.onSecondaryContainer,
+                                    color: msg.actionSucceeded
+                                        ? colorScheme.onSecondaryContainer
+                                        : colorScheme.onErrorContainer,
                                   ),
                                   const SizedBox(width: 6),
                                   Flexible(
@@ -342,7 +444,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
-                                        color: colorScheme.onSecondaryContainer,
+                                        color: msg.actionSucceeded
+                                            ? colorScheme.onSecondaryContainer
+                                            : colorScheme.onErrorContainer,
                                       ),
                                     ),
                                   ),
@@ -386,9 +490,9 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                     Text(
                       'AI responses are for informational purposes only — not medical advice.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            fontSize: 11,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
+                        fontSize: 11,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Row(
@@ -399,7 +503,8 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
                             textInputAction: TextInputAction.send,
                             onSubmitted: (_) => _sendMessage(),
                             decoration: InputDecoration(
-                              hintText: 'Ask about a medicine or your schedule...',
+                              hintText:
+                                  'Add a medicine, mark taken, or ask a question...',
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(24),
                               ),

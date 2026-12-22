@@ -1,12 +1,15 @@
-import '../utils/form_validators.dart';
 import '../config/app_policy.dart';
+import '../utils/form_validators.dart';
 
-/// Data models for AI Prescription Scanner results.
+/// Data models for AI Medicine & Prescription Scanner results.
 ///
-/// Represents each medicine extracted from a prescription image along with
-/// its suggested schedule and estimated Pakistani market price in PKR.
+/// Represents each medicine extracted from a single-medicine package or a
+/// multi-medicine prescription image along with its active generic formula,
+/// common use, suggested schedule, and estimated Pakistani market price in PKR.
 class ScannedMedicineItem {
   String name;
+  String formula; // Active generic ingredient(s), e.g. 'Paracetamol 500 mg'
+  String commonUse; // Concise 1-line general purpose
   String dosage;
   String frequency; // 'Daily', 'Weekly', 'Monthly', 'As Needed' or 'Unknown'
   List<String> reminderTimes; // 24-hour 'HH:mm' strings, e.g. ['08:00', '20:00']
@@ -15,12 +18,15 @@ class ScannedMedicineItem {
   int? quantity;
   String notes;
   double estimatedPricePkr;
-  String priceUnitLabel; // e.g. 'per pack (10 tablets)'
+  String rawPriceUnit; // e.g. 'per strip (10 tablets)'
+  String priceUnitLabel;
   bool selected;
 
   ScannedMedicineItem({
     required this.name,
     required this.dosage,
+    this.formula = '',
+    this.commonUse = '',
     this.frequency = 'Unknown',
     this.reminderTimes = const [],
     this.reminderWeekdays = const [],
@@ -28,9 +34,21 @@ class ScannedMedicineItem {
     this.quantity,
     this.notes = '',
     this.estimatedPricePkr = 0,
+    this.rawPriceUnit = '',
     this.priceUnitLabel = 'estimated pack',
     this.selected = true,
   });
+
+  static String formatPriceLabel(double price, [String rawUnit = '']) {
+    if (price <= 0) return 'No verified price source';
+    final cleanUnit = rawUnit.trim();
+    if (cleanUnit.isNotEmpty &&
+        !cleanUnit.toLowerCase().contains('unverified') &&
+        !cleanUnit.toLowerCase().contains('no verified')) {
+      return 'Unverified AI estimate ($cleanUnit); confirm with a licensed pharmacy';
+    }
+    return 'Unverified AI estimate; confirm with a licensed pharmacy';
+  }
 
   /// Creates a [ScannedMedicineItem] from JSON returned by the AI model.
   factory ScannedMedicineItem.fromJson(Map<String, dynamic> json) {
@@ -48,6 +66,7 @@ class ScannedMedicineItem {
       }
     }
     if (parsedTimes.length > AppPolicy.maxReminderTimes) parsedTimes.clear();
+
     final rawWeekdays = json['reminderWeekdays'];
     final parsedWeekdays = <int>{};
     if (rawWeekdays is List) {
@@ -60,7 +79,8 @@ class ScannedMedicineItem {
 
     final rawFreq = (json['frequency'] ?? '').toString().trim();
     final normalizedFreq = switch (rawFreq.toLowerCase()) {
-      'daily' => 'Daily',
+      'daily' || 'od' || 'once daily' || 'bd' || 'bid' || 'twice daily' || 'tds' || 'tid' || 'qid' || 'hs' =>
+        'Daily',
       'weekly' => 'Weekly',
       'monthly' => 'Monthly',
       'as needed' || 'prn' || 'sos' => 'As Needed',
@@ -86,11 +106,25 @@ class ScannedMedicineItem {
         : null;
 
     final price = (json['estimatedPricePkr'] is num)
-        ? (json['estimatedPricePkr'] as num).toDouble().clamp(0, 1000000).toDouble()
-        : double.tryParse(json['estimatedPricePkr']?.toString() ?? '') ?? 0.0;
+        ? (json['estimatedPricePkr'] as num)
+              .toDouble()
+              .clamp(0, 1000000)
+              .toDouble()
+        : (double.tryParse(json['estimatedPricePkr']?.toString() ?? '') ?? 0.0)
+              .clamp(0, 1000000)
+              .toDouble();
+
+    final rawUnit = (json['priceUnit'] ?? json['priceUnitLabel'] ?? '')
+        .toString()
+        .trim();
 
     return ScannedMedicineItem(
       name: (json['name'] ?? '').toString().trim(),
+      formula:
+          (json['formula'] ?? json['genericName'] ?? json['composition'] ?? '')
+              .toString()
+              .trim(),
+      commonUse: (json['commonUse'] ?? json['purpose'] ?? '').toString().trim(),
       dosage: (json['dosage'] ?? '').toString().trim(),
       frequency: normalizedFreq,
       reminderTimes: parsedTimes,
@@ -99,32 +133,45 @@ class ScannedMedicineItem {
       quantity: quantity,
       notes: (json['notes'] ?? '').toString().trim(),
       estimatedPricePkr: price,
-        priceUnitLabel: price > 0
-          ? 'Unverified AI estimate; confirm with a licensed pharmacy'
-          : 'No verified price source',
+      rawPriceUnit: rawUnit,
+      priceUnitLabel: formatPriceLabel(price, rawUnit),
     );
   }
 }
 
-/// Complete parsed output of a scanned prescription image.
+/// Complete parsed output of a scanned medicine package or prescription image.
 class PrescriptionScanResult {
   final List<ScannedMedicineItem> medicines;
   final String summary;
   final String notes;
+  final String documentType; // 'medicine' or 'prescription'
   final bool usedFallback;
 
   PrescriptionScanResult({
     required this.medicines,
     this.summary = '',
     this.notes = '',
+    String? documentType,
     this.usedFallback = false,
-  });
+  }) : documentType = _resolveDocumentType(documentType, medicines.length);
+
+  static String _resolveDocumentType(String? raw, int count) {
+    if (count > 1) return 'prescription';
+    final normalized = (raw ?? '').trim().toLowerCase();
+    if (normalized == 'prescription' || normalized == 'rx') {
+      return 'prescription';
+    }
+    return 'medicine';
+  }
+
+  bool get isSingleMedicine =>
+      documentType == 'medicine' && medicines.length == 1;
 
   /// Sum of estimated PKR prices for all detected medicines.
   double get totalEstimatedPkr => medicines.fold<double>(
-        0,
-        (sum, item) => sum + item.estimatedPricePkr,
-      );
+    0,
+    (sum, item) => sum + item.estimatedPricePkr,
+  );
 
   /// Sum of estimated PKR prices for currently selected medicines only.
   double get selectedEstimatedPkr => medicines
@@ -143,7 +190,9 @@ class PrescriptionScanResult {
         if (entry is Map<String, dynamic>) {
           items.add(ScannedMedicineItem.fromJson(entry));
         } else if (entry is Map) {
-          items.add(ScannedMedicineItem.fromJson(Map<String, dynamic>.from(entry)));
+          items.add(
+            ScannedMedicineItem.fromJson(Map<String, dynamic>.from(entry)),
+          );
         }
       }
     }
@@ -151,6 +200,7 @@ class PrescriptionScanResult {
       medicines: items,
       summary: (json['summary'] ?? '').toString().trim(),
       notes: (json['notes'] ?? '').toString().trim(),
+      documentType: json['documentType']?.toString(),
       usedFallback: usedFallback,
     );
   }

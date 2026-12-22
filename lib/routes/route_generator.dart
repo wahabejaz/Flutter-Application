@@ -113,7 +113,12 @@ class RouteGenerator {
       case AppRoutes.settings:
         return MaterialPageRoute(builder: (_) => const SettingsScreen());
       case AppRoutes.aiAssistant:
-        return MaterialPageRoute(builder: (_) => const AiAssistantScreen());
+        final initialPrompt = settings.arguments is String
+            ? settings.arguments as String
+            : null;
+        return MaterialPageRoute(
+          builder: (_) => AiAssistantScreen(initialPrompt: initialPrompt),
+        );
       case AppRoutes.prescriptionScanner:
         return MaterialPageRoute(
           builder: (_) => const PrescriptionScannerScreen(),

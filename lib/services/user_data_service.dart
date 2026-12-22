@@ -1,6 +1,7 @@
 import 'package:medicine_reminder_app/models/histroy_model.dart';
 import 'package:medicine_reminder_app/models/medicine_model.dart';
 import 'package:medicine_reminder_app/models/schedule_model.dart';
+import 'package:medicine_reminder_app/services/ai_chat_history_service.dart';
 import 'package:medicine_reminder_app/services/db/sqlite_service.dart';
 import 'package:medicine_reminder_app/services/notification_service.dart';
 
@@ -63,6 +64,12 @@ class UserDataService {
         whereArgs: [uid],
       );
     });
+
+    try {
+      await AiChatHistoryService().clearHistory(uid);
+    } catch (_) {
+      // Ignore if SharedPreferences platform channel is uninitialized in pure DB tests.
+    }
   }
 
   /// Populates 1 month (30 days) of realistic medicines, schedules, and history

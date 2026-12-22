@@ -10,8 +10,13 @@ import 'refill_tracker/refill_tracker_screen.dart';
 
 class MedicineHubScreen extends StatelessWidget {
   final bool initialRefills;
+  final VoidCallback? onDataChanged;
 
-  const MedicineHubScreen({super.key, this.initialRefills = false});
+  const MedicineHubScreen({
+    super.key,
+    this.initialRefills = false,
+    this.onDataChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -23,10 +28,15 @@ class MedicineHubScreen extends StatelessWidget {
           title: const Text('Medicines'),
           actions: [
             TextButton.icon(
-              onPressed: () => Navigator.pushNamed(
-                context,
-                AppRoutes.prescriptionScanner,
-              ),
+              onPressed: () async {
+                final result = await Navigator.pushNamed(
+                  context,
+                  AppRoutes.prescriptionScanner,
+                );
+                if (result == true) {
+                  onDataChanged?.call();
+                }
+              },
               icon: const Icon(Icons.document_scanner_outlined, size: 18),
               label: const Text('Scan Rx'),
             ),

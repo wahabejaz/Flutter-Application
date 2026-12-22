@@ -69,6 +69,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
     MedicineHubScreen(
       key: ValueKey('medicines-$_refreshVersion-$_showRefillsTab'),
       initialRefills: _showRefillsTab,
+      onDataChanged: () => setState(() => _refreshVersion++),
     ),
     InsightsScreen(key: ValueKey('insights-$_refreshVersion')),
     ProfileScreen(onDataChanged: () => setState(() => _refreshVersion++)),

@@ -156,10 +156,10 @@ class _AiConfigDialogState extends State<_AiConfigDialog> {
               autocorrect: false,
               enableSuggestions: false,
               decoration: InputDecoration(
-                labelText: 'Gemini API Key (Optional Vision Fallback)',
+                labelText: 'Gemini API Key',
                 hintText: config.hasBuiltInGeminiKey
                     ? 'Built-in key active (enter to override)'
-                    : 'AIza...',
+                    : 'AIza... or AQ....',
                 suffixIcon: IconButton(
                   icon: Icon(
                     _obscureGemini
